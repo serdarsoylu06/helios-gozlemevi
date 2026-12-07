@@ -12,7 +12,7 @@ export type BodyId =
   | 'iss'
   | 'halley';
 
-export type SimMode = 'tellurion' | 'solar' | 'comparison';
+export type SimMode = 'tellurion' | 'solar' | 'comparison' | 'cosmos';
 export type CameraPreset = 'default' | 'sun' | 'earth' | 'top' | 'surface' | 'body';
 
 export interface CelestialBodyData {

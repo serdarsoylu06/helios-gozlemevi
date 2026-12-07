@@ -142,6 +142,7 @@ export class ObservatoryUI {
       { id: 'tellurion', label: 'Tellurion Modu', meta: 'Kısayol: 1' },
       { id: 'solar', label: 'Tüm Güneş Sistemi', meta: 'Kısayol: 2' },
       { id: 'comparison', label: 'Boyut Karşılaştırması (109x)', meta: 'Kısayol: 3' },
+      { id: 'cosmos', label: 'Kozmik Akış (Galaktik Dalga & Genişleyen Evren)', meta: 'Kısayol: 4' },
     ];
     modes.forEach((m) => {
       items.push({
@@ -149,7 +150,7 @@ export class ObservatoryUI {
         group: 'Görünüm Modları',
         label: m.label,
         meta: m.meta,
-        keywords: `${m.label} mod görünüm`.toLowerCase(),
+        keywords: `${m.label} mod görünüm galaksi samanyolu hubble genişleyen evren kozmik`.toLowerCase(),
         action: () => {
           store.set({
             mode: m.id,
@@ -255,13 +256,35 @@ export class ObservatoryUI {
           </div>
         </div>
 
-        <!-- Orta Mod Seçici (Mobilde temiz tek satır, ortalanmış) -->
+        <!-- Orta Mod Seçici (4 Sekme: Tellurion · Güneş Sistemi · 109x · Kozmik Akış) -->
         <div class="obs-glass p-1 rounded-full pointer-events-auto flex items-center justify-center gap-0.5 self-center md:order-2" role="group" aria-label="Simülasyon Modu">
-          <button data-mode="tellurion" class="mode-btn whitespace-nowrap px-3 py-1 rounded-full text-[11px] font-semibold transition-all">Tellurion</button>
-          <button data-mode="solar" class="mode-btn whitespace-nowrap px-3 py-1 rounded-full text-[11px] font-semibold transition-all"><span class="sm:hidden">Sistem</span><span class="hidden sm:inline">Güneş Sistemi</span></button>
-          <button data-mode="comparison" class="mode-btn whitespace-nowrap px-3 py-1 rounded-full text-[11px] font-semibold transition-all">109x</button>
+          <button data-mode="tellurion" class="mode-btn whitespace-nowrap px-2.5 sm:px-3 py-1 rounded-full text-[10.5px] sm:text-[11px] font-semibold transition-all">Tellurion</button>
+          <button data-mode="solar" class="mode-btn whitespace-nowrap px-2.5 sm:px-3 py-1 rounded-full text-[10.5px] sm:text-[11px] font-semibold transition-all"><span class="sm:hidden">Sistem</span><span class="hidden sm:inline">Güneş Sistemi</span></button>
+          <button data-mode="comparison" class="mode-btn whitespace-nowrap px-2.5 sm:px-3 py-1 rounded-full text-[10.5px] sm:text-[11px] font-semibold transition-all">109x</button>
+          <button data-mode="cosmos" class="mode-btn whitespace-nowrap px-2.5 sm:px-3 py-1 rounded-full text-[10.5px] sm:text-[11px] font-semibold transition-all"><span class="sm:hidden">Kozmos</span><span class="hidden sm:inline">Kozmik Akış</span></button>
         </div>
       </header>
+
+      <!-- Kozmik Akış (Galaktik Dalga & Hubble Genişlemesi) Telemetri Kartı -->
+      <div id="ui-cosmos-hud" class="hidden absolute top-24 md:top-16 right-3 md:right-5 w-[270px] sm:w-[300px] obs-glass p-3 rounded-2xl pointer-events-auto border border-amber-400/30 z-20 space-y-2">
+        <div class="flex items-center justify-between">
+          <span class="text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-300">Galaktik Dalga &amp; Hubble</span>
+          <span class="text-[9.5px] font-mono-num px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-400/30">H₀ ≈ 70 km/s/Mpc</span>
+        </div>
+        <p class="text-[10.5px] text-slate-300 leading-relaxed">
+          Güneş Samanyolu merkezini <strong>220 km/s</strong> hızla dolanırken galaktik düzlemde dalga gibi yükselip alçalır; gezegenler 60° eğik helisel iz çizer. Dışta uzak galaksiler <strong>uzayın genişlemesiyle</strong> hızlanarak uzaklaşır ve ışıkları <strong>kızıla kayar (redshift)</strong>.
+        </p>
+        <div class="grid grid-cols-2 gap-1.5 text-[10px] font-mono-num">
+          <div class="obs-subcard px-2 py-1.5 rounded-lg">
+            <span class="text-[8.5px] text-slate-400 block uppercase">Galaktik Tur</span>
+            <strong class="text-amber-200">~225 Milyon Yıl</strong>
+          </div>
+          <div class="obs-subcard px-2 py-1.5 rounded-lg">
+            <span class="text-[8.5px] text-slate-400 block uppercase">Dikey Salınım</span>
+            <strong class="text-sky-300">±100 Işık Yılı</strong>
+          </div>
+        </div>
+      </div>
 
       <!-- Mobil Bottom Sheet Arka Plan Karartması -->
       <div id="mobile-sheet-backdrop" class="hidden md:hidden fixed inset-0 z-30 bg-black/45 backdrop-blur-[2px] pointer-events-auto"></div>
@@ -885,14 +908,21 @@ export class ObservatoryUI {
       });
     }
 
-    // Mode buttons
-    if (changed.has('mode')) {
+    // Mode buttons & Cosmos HUD card
+    if (changed.has('mode') || changed.has('presentationMode')) {
       this.root.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
         const active = btn.dataset.mode === state.mode;
         btn.className = active
-          ? 'mode-btn whitespace-nowrap px-3 py-1 rounded-full text-[11px] font-semibold transition-all bg-amber-400 text-slate-950 shadow-sm'
-          : 'mode-btn whitespace-nowrap px-3 py-1 rounded-full text-[11px] font-medium transition-all text-slate-300 hover:text-white hover:bg-white/5';
+          ? 'mode-btn whitespace-nowrap px-2.5 sm:px-3 py-1 rounded-full text-[10.5px] sm:text-[11px] font-semibold transition-all bg-amber-400 text-slate-950 shadow-sm'
+          : 'mode-btn whitespace-nowrap px-2.5 sm:px-3 py-1 rounded-full text-[10.5px] sm:text-[11px] font-medium transition-all text-slate-300 hover:text-white hover:bg-white/5';
       });
+      const cosmosHud = document.getElementById('ui-cosmos-hud');
+      if (cosmosHud) {
+        cosmosHud.classList.toggle(
+          'hidden',
+          state.mode !== 'cosmos' || state.presentationMode
+        );
+      }
     }
 
     // Texture badge
@@ -985,6 +1015,7 @@ export class ObservatoryUI {
       if (hide) {
         document.getElementById('ui-tour-card')?.classList.add('hidden');
         document.getElementById('ui-command-palette')?.classList.add('hidden');
+        document.getElementById('ui-cosmos-hud')?.classList.add('hidden');
       }
       document.getElementById('ui-presentation-badge')!.classList.toggle('hidden', !hide);
     }

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'helios-observatory-v3';
+const CACHE_NAME = 'helios-observatory-v3.1';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();

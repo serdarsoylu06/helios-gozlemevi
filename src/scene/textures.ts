@@ -343,7 +343,7 @@ export function createLensFlareTexture(): THREE.CanvasTexture {
 }
 
 /**
- * Subtle Deep-Space Milky Way Galactic Band & Cosmic Dust Nebula Skybox
+ * Rich Deep-Space Milky Way Galactic Band, Glowing Amber/Magenta Core, Dark Dust Rifts & Distant Spiral Galaxies
  */
 export function createMilkyWaySkyboxTexture(): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
@@ -351,33 +351,51 @@ export function createMilkyWaySkyboxTexture(): THREE.CanvasTexture {
   canvas.height = 1024;
   const ctx = canvas.getContext('2d')!;
 
-  // Deep obsidian space base
-  ctx.fillStyle = '#010308';
+  // Deep obsidian space base with subtle warm-indigo depth gradient
+  const baseGrad = ctx.createLinearGradient(0, 0, 2048, 1024);
+  baseGrad.addColorStop(0, '#020308');
+  baseGrad.addColorStop(0.5, '#040611');
+  baseGrad.addColorStop(1, '#010206');
+  ctx.fillStyle = baseGrad;
   ctx.fillRect(0, 0, 2048, 1024);
 
-  // Broad subtle galactic glow band
-  for (let i = 0; i < 220; i++) {
-    const t = i / 220;
-    const x = t * 2048;
-    const wave = Math.sin(t * Math.PI * 2 + 0.55) * 205;
-    const spread = (((i * 73) % 110) - 55);
-    const y = 512 + wave + spread;
-    const r = 85 + (i % 145);
+  let rng = 4242;
+  const nextRand = () => {
+    rng = (rng * 16807) % 2147483647;
+    return (rng - 1) / 2147483646;
+  };
 
+  const bandY = (t: number) => 512 + Math.sin(t * Math.PI * 2 + 0.55) * 215;
+
+  // 1. Outer soft indigo/violet & warm amber nebula clouds along the galactic plane
+  for (let i = 0; i < 320; i++) {
+    const t = i / 320;
+    const x = t * 2048;
+    const spread = (nextRand() + nextRand() - 1) * 145;
+    const y = bandY(t) + spread;
+    const r = 75 + nextRand() * 155;
+
+    const coreProximity = Math.max(0, 1 - Math.abs(t - 0.53) / 0.24);
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    // Galactic core region around t = 0.45..0.62 has warmer amber-gold bulge
-    const isCore = t > 0.44 && t < 0.62;
-    if (isCore && i % 2 === 0) {
-      g.addColorStop(0, 'rgba(232, 184, 90, 0.085)');
-      g.addColorStop(0.45, 'rgba(139, 92, 246, 0.05)');
+
+    if (coreProximity > 0.25 && i % 2 === 0) {
+      // Bright amber-orange & rose galactic bulge (like IMG_8688.PNG)
+      const a = (0.08 + coreProximity * 0.16).toFixed(3);
+      g.addColorStop(0, `rgba(245, 148, 66, ${a})`);
+      g.addColorStop(0.42, `rgba(190, 75, 130, ${(Number(a) * 0.52).toFixed(3)})`);
+      g.addColorStop(0.75, 'rgba(49, 46, 129, 0.035)');
       g.addColorStop(1, 'rgba(0, 0, 0, 0)');
-    } else if (i % 5 === 0) {
-      g.addColorStop(0, 'rgba(129, 140, 248, 0.075)');
-      g.addColorStop(0.5, 'rgba(30, 58, 138, 0.045)');
+    } else if (i % 4 === 0) {
+      g.addColorStop(0, 'rgba(168, 85, 247, 0.095)');
+      g.addColorStop(0.5, 'rgba(59, 130, 246, 0.048)');
+      g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    } else if (i % 3 === 0) {
+      g.addColorStop(0, 'rgba(234, 138, 68, 0.075)');
+      g.addColorStop(0.55, 'rgba(88, 28, 135, 0.04)');
       g.addColorStop(1, 'rgba(0, 0, 0, 0)');
     } else {
-      g.addColorStop(0, 'rgba(56, 189, 248, 0.05)');
-      g.addColorStop(0.5, 'rgba(30, 41, 82, 0.04)');
+      g.addColorStop(0, 'rgba(96, 165, 250, 0.075)');
+      g.addColorStop(0.5, 'rgba(30, 41, 88, 0.045)');
       g.addColorStop(1, 'rgba(0, 0, 0, 0)');
     }
     ctx.fillStyle = g;
@@ -386,40 +404,130 @@ export function createMilkyWaySkyboxTexture(): THREE.CanvasTexture {
     ctx.fill();
   }
 
-  // Dense unresolved galactic starlight dust speckles along the Milky Way plane
-  let rng = 1337;
-  const nextRand = () => {
-    rng = (rng * 16807) % 2147483647;
-    return (rng - 1) / 2147483646;
-  };
-  for (let i = 0; i < 2400; i++) {
+  // 2. Concentrated glowing star-forming knots inside the Milky Way band
+  for (let i = 0; i < 85; i++) {
     const t = nextRand();
-    const offsetNorm = (nextRand() + nextRand() - 1); // triangular bell curve
     const x = t * 2048;
-    const y = 512 + Math.sin(t * Math.PI * 2 + 0.55) * 205 + offsetNorm * 145;
-    const size = i % 10 === 0 ? 1.4 : 0.85;
-    const alpha = 0.05 + (1 - Math.abs(offsetNorm)) * 0.16;
-    ctx.fillStyle =
-      t > 0.44 && t < 0.62 && i % 3 === 0
-        ? `rgba(254, 243, 199, ${alpha.toFixed(2)})`
-        : `rgba(203, 225, 255, ${alpha.toFixed(2)})`;
-    ctx.fillRect(x, y, size, size);
-  }
-
-  // Dark cosmic dust rift (Great Rift) bisecting the galactic plane
-  for (let i = 0; i < 95; i++) {
-    const t = i / 95;
-    const x = t * 2048;
-    const y = 512 + Math.sin(t * Math.PI * 2 + 0.55) * 205 + Math.sin(i * 1.7) * 14;
-    const r = 28 + (i % 42);
-    const d = ctx.createRadialGradient(x, y, 0, x, y, r);
-    d.addColorStop(0, 'rgba(1, 3, 8, 0.58)');
-    d.addColorStop(0.6, 'rgba(1, 3, 8, 0.22)');
-    d.addColorStop(1, 'rgba(1, 3, 8, 0)');
-    ctx.fillStyle = d;
+    const y = bandY(t) + (nextRand() - 0.5) * 68;
+    const r = 14 + nextRand() * 34;
+    const isWarm = Math.abs(t - 0.53) < 0.22 || i % 3 === 0;
+    const knot = ctx.createRadialGradient(x, y, 0, x, y, r);
+    knot.addColorStop(0, isWarm ? 'rgba(255, 210, 140, 0.28)' : 'rgba(191, 219, 254, 0.24)');
+    knot.addColorStop(0.45, isWarm ? 'rgba(234, 88, 12, 0.11)' : 'rgba(147, 51, 234, 0.1)');
+    knot.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = knot;
     ctx.beginPath();
     ctx.arc(x, y, r, 0, Math.PI * 2);
     ctx.fill();
+  }
+
+  // 3. Dense unresolved galactic starlight dust speckles (4,800 fine stars)
+  for (let i = 0; i < 4800; i++) {
+    const t = nextRand();
+    const offsetNorm = nextRand() + nextRand() - 1;
+    const x = t * 2048;
+    const y = bandY(t) + offsetNorm * 155;
+    const size = i % 11 === 0 ? 1.6 : 0.9;
+    const alpha = 0.08 + (1 - Math.abs(offsetNorm)) * 0.28;
+    const paletteRoll = i % 5;
+    ctx.fillStyle =
+      paletteRoll === 0
+        ? `rgba(255, 228, 175, ${alpha.toFixed(2)})`
+        : paletteRoll === 1
+          ? `rgba(244, 180, 210, ${(alpha * 0.85).toFixed(2)})`
+          : `rgba(210, 230, 255, ${alpha.toFixed(2)})`;
+    ctx.fillRect(x, y, size, size);
+  }
+
+  // 4. Dramatic Dark Cosmic Dust Filaments (Great Rift) carving contrast through the bright core
+  for (let i = 0; i < 150; i++) {
+    const t = i / 150;
+    const x = t * 2048;
+    const y = bandY(t) + Math.sin(i * 1.45) * 18 + (nextRand() - 0.5) * 16;
+    const rx = 26 + nextRand() * 48;
+    const ry = 12 + nextRand() * 24;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(Math.cos(t * Math.PI * 2 + 0.55) * 0.42);
+    const d = ctx.createRadialGradient(0, 0, 0, 0, 0, rx);
+    d.addColorStop(0, 'rgba(2, 3, 8, 0.74)');
+    d.addColorStop(0.55, 'rgba(3, 5, 12, 0.34)');
+    d.addColorStop(1, 'rgba(2, 3, 8, 0)');
+    ctx.fillStyle = d;
+    ctx.scale(1, ry / rx);
+    ctx.beginPath();
+    ctx.arc(0, 0, rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  // 5. Distant Background Spiral Galaxies (Andromeda / Triangulum style tilted discs)
+  const distantGalaxies: [number, number, number, number, string][] = [
+    [340, 215, 34, -0.45, 'rgba(253, 224, 171, 0.65)'],
+    [1560, 770, 42, 0.38, 'rgba(244, 212, 178, 0.72)'],
+    [1790, 240, 26, -0.62, 'rgba(191, 219, 254, 0.55)'],
+    [680, 825, 30, 0.52, 'rgba(233, 213, 255, 0.58)'],
+    [1180, 185, 24, 0.24, 'rgba(254, 215, 170, 0.52)'],
+  ];
+  distantGalaxies.forEach(([gx, gy, gr, rot, coreCol]) => {
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.rotate(rot);
+    ctx.scale(1, 0.38);
+    const halo = ctx.createRadialGradient(0, 0, 0, 0, 0, gr);
+    halo.addColorStop(0, 'rgba(255, 250, 235, 0.92)');
+    halo.addColorStop(0.25, coreCol);
+    halo.addColorStop(0.65, 'rgba(147, 197, 253, 0.14)');
+    halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(0, 0, gr, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  });
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Subtle Golden Protoplanetary / Zodiacal Solar Dust Swirl Disc Texture (inspired by IMG_8688.PNG)
+ */
+export function createEclipticDustDiscTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 1024;
+  canvas.height = 1024;
+  const ctx = canvas.getContext('2d')!;
+  const cx = 512;
+  const cy = 512;
+
+  ctx.clearRect(0, 0, 1024, 1024);
+
+  // Soft warm golden zodiacal glow + delicate gossamer dust wisps (inspired by IMG_8688.PNG)
+  const radial = ctx.createRadialGradient(cx, cy, 28, cx, cy, 500);
+  radial.addColorStop(0.0, 'rgba(251, 191, 36, 0.28)');
+  radial.addColorStop(0.18, 'rgba(234, 138, 46, 0.14)');
+  radial.addColorStop(0.45, 'rgba(180, 105, 55, 0.055)');
+  radial.addColorStop(0.75, 'rgba(96, 125, 190, 0.02)');
+  radial.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = radial;
+  ctx.fillRect(0, 0, 1024, 1024);
+
+  // Soft wide gossamer dust bands instead of sharp rings
+  for (let i = 0; i < 18; i++) {
+    const r = 74 + i * 22;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, (i * 1.1) % (Math.PI * 2), (i * 1.1) % (Math.PI * 2) + Math.PI * 1.25);
+    ctx.strokeStyle =
+      i < 7
+        ? 'rgba(251, 191, 36, 0.045)'
+        : i < 13
+          ? 'rgba(217, 149, 82, 0.03)'
+          : 'rgba(148, 163, 184, 0.018)';
+    ctx.lineWidth = 10 + (i % 4) * 3;
+    ctx.lineCap = 'round';
+    ctx.stroke();
   }
 
   const tex = new THREE.CanvasTexture(canvas);

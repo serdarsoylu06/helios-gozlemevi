@@ -48,6 +48,8 @@ function bootstrap(): void {
       store.set({ mode: 'solar', activeTourIndex: null });
     } else if (e.key === '3') {
       store.set({ mode: 'comparison', activeTourIndex: null });
+    } else if (e.key === '4') {
+      store.set({ mode: 'cosmos', activeTourIndex: null });
     } else if (e.key === 'h' || e.key === 'H') {
       store.set({ presentationMode: !store.get().presentationMode });
     } else if (e.key === 'Escape') {

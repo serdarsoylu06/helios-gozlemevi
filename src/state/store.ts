@@ -66,12 +66,21 @@ class Store {
   }
 }
 
+function getInitialMode(): SimMode {
+  if (typeof window === 'undefined') return 'tellurion';
+  const m = new URLSearchParams(window.location.search).get('mode');
+  if (m === 'tellurion' || m === 'solar' || m === 'comparison' || m === 'cosmos') {
+    return m;
+  }
+  return 'tellurion';
+}
+
 export const store = new Store({
   jd: dateToJulianDate(new Date('2026-03-21T12:00:00Z')),
   isPlaying: true,
   simSpeed: 1.0,
   planetScale: 1.0,
-  mode: 'tellurion',
+  mode: getInitialMode(),
   selectedBody: 'earth',
   cameraPreset: 'default',
   selectedCityId: CITIES[0].id,
