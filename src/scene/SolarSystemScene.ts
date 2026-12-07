@@ -25,10 +25,12 @@ import { CONSTELLATIONS, raDecToEclipticVec3 } from '../astronomy/constellations
 import { AppState, store } from '../state/store';
 import {
   createAuroraMaterial,
+  createCinematicSkyboxMaterial,
   createEarthAtmosphereMaterial,
   createEarthDayNightMaterial,
   createPlanetAtmosphereMaterial,
   createSaturnRingShadowMaterial,
+  createSpiralDustDiscMaterial,
   createSunPlasmaMaterial,
   createTwinklingStarsMaterial,
 } from './shaders';
@@ -37,11 +39,11 @@ import {
   createDetailedPlanetTexture,
   createEarthFallbackTexture,
   createEarthNightLightsTexture,
-  createEclipticDustDiscTexture,
   createLensFlareTexture,
   createMilkyWaySkyboxTexture,
   createPlanetBumpTexture,
   createSaturnRingTexture,
+  createSpiralGalaxySpriteTexture,
   createUranusRingTexture,
   TEXTURE_URLS,
 } from './textures';
@@ -97,6 +99,7 @@ export class SolarSystemScene {
   private sunCoronaSprite!: THREE.Sprite;
   private sunLensFlareSprite!: THREE.Sprite;
   private sunProminencesGroup!: THREE.Group;
+  private skyboxMat!: THREE.ShaderMaterial;
   private starsMat!: THREE.ShaderMaterial;
   private constellationsGroup!: THREE.Group;
   private tellurion!: TellurionParts;
@@ -130,6 +133,7 @@ export class SolarSystemScene {
 
   private solarSystemGroup!: THREE.Group;
   private eclipticDustMesh!: THREE.Mesh;
+  private dustDiscMat!: THREE.ShaderMaterial;
   private earthOrbitLine!: THREE.LineLoop;
   private earthTrailLine!: THREE.Line;
   private saturnRingMat: THREE.ShaderMaterial | null = null;
@@ -275,19 +279,46 @@ export class SolarSystemScene {
   }
 
   private createDeepSpaceStarfield(): void {
-    // 1. Subtle Deep-Space Milky Way Nebula Skybox Sphere
-    const skySphere = new THREE.Mesh(
-      new THREE.SphereGeometry(950, 48, 32),
-      new THREE.MeshBasicMaterial({
-        map: createMilkyWaySkyboxTexture(),
-        side: THREE.BackSide,
-        depthWrite: false,
-      })
-    );
+    // 1. Cinematic 4K ESO Milky Way Skybox Sphere — exact orthonormal basis placing the Sagittarius core
+    // & dark Great Rift diagonally across the upper-right sky above the ecliptic plane (matching IMG_8688.PNG)
+    this.skyboxMat = createCinematicSkyboxMaterial(createMilkyWaySkyboxTexture());
+    const skySphere = new THREE.Mesh(new THREE.SphereGeometry(950, 64, 48), this.skyboxMat);
+    const sagCoreDir = new THREE.Vector3(-0.16, -0.21, -0.964).normalize();
+    const bandTangent = new THREE.Vector3(0.78, -0.52, -0.34);
+    bandTangent.addScaledVector(sagCoreDir, -bandTangent.dot(sagCoreDir)).normalize();
+    const galPoleDir = new THREE.Vector3().crossVectors(bandTangent, sagCoreDir).normalize();
+    skySphere.setRotationFromMatrix(new THREE.Matrix4().makeBasis(sagCoreDir, galPoleDir, bandTangent));
     this.scene.add(skySphere);
 
-    // 2. Twinkling Spectral Starfield
-    const count = 4200;
+    // 2. Subtle Photorealistic Deep-Field Galaxies (distant Andromeda M31 / M104 scale)
+    const warmGalTex = createSpiralGalaxySpriteTexture(true);
+    const coolGalTex = createSpiralGalaxySpriteTexture(false);
+    const deepGalaxies: { pos: [number, number, number]; scale: number; rotZ: number; warm: boolean }[] = [
+      { pos: [195, -245, -395], scale: 22, rotZ: -0.26, warm: true },
+      { pos: [-240, -65, -470], scale: 18, rotZ: 0.42, warm: false },
+      { pos: [260, -150, 420], scale: 22, rotZ: 0.28, warm: true },
+      { pos: [-350, 130, 340], scale: 18, rotZ: -0.32, warm: false },
+    ];
+    deepGalaxies.forEach((g) => {
+      const galMesh = new THREE.Mesh(
+        new THREE.PlaneGeometry(g.scale, g.scale),
+        new THREE.MeshBasicMaterial({
+          map: g.warm ? warmGalTex : coolGalTex,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        })
+      );
+      galMesh.position.set(g.pos[0], g.pos[1], g.pos[2]);
+      galMesh.lookAt(0, 0, 0);
+      galMesh.rotateZ(g.rotZ);
+      this.scene.add(galMesh);
+    });
+
+    // 3. Multi-layered Twinkling Spectral Starfield + Near-Field Parallax Cosmic Dust Motes
+    const count = 4800;
     const positions = new Float32Array(count * 3);
     const colors = new Float32Array(count * 3);
     const sizes = new Float32Array(count);
@@ -296,15 +327,19 @@ export class SolarSystemScene {
       new THREE.Color('#bfdbfe'),
       new THREE.Color('#f8fafc'),
       new THREE.Color('#fef3c7'),
-      new THREE.Color('#fed7aa'),
+      new THREE.Color('#fdba74'),
+      new THREE.Color('#f9a8d4'),
     ];
 
     for (let i = 0; i < count; i++) {
-      const inBand = i < count * 0.35;
-      const r = 160 + Math.random() * 440;
+      const isParallaxDust = i < 380;
+      const inBand = !isParallaxDust && i < count * 0.42;
+      const r = isParallaxDust
+        ? 42 + Math.random() * 95
+        : 170 + Math.random() * 460;
       const theta = Math.random() * Math.PI * 2;
       const phi = inBand
-        ? Math.PI / 2 + (Math.random() - 0.5) * 0.28
+        ? Math.PI / 2 + (Math.random() - 0.5) * 0.26
         : Math.acos(2 * Math.random() - 1);
 
       let x = r * Math.sin(phi) * Math.cos(theta);
@@ -312,7 +347,7 @@ export class SolarSystemScene {
       let z = r * Math.sin(phi) * Math.sin(theta);
 
       if (inBand) {
-        const tilt = 1.05;
+        const tilt = 0.62;
         const y2 = y * Math.cos(tilt) - z * Math.sin(tilt);
         const z2 = y * Math.sin(tilt) + z * Math.cos(tilt);
         y = y2;
@@ -324,11 +359,19 @@ export class SolarSystemScene {
       positions[i * 3 + 2] = z;
 
       const c = palette[i % palette.length];
-      const b = inBand ? 0.38 + Math.random() * 0.45 : 0.55 + Math.random() * 0.45;
+      const b = isParallaxDust
+        ? 0.25 + Math.random() * 0.35
+        : inBand
+          ? 0.42 + Math.random() * 0.48
+          : 0.55 + Math.random() * 0.45;
       colors[i * 3] = c.r * b;
       colors[i * 3 + 1] = c.g * b;
       colors[i * 3 + 2] = c.b * b;
-      sizes[i] = inBand ? 1.1 + Math.random() * 1.4 : 1.4 + Math.random() * 2.2;
+      sizes[i] = isParallaxDust
+        ? 0.65 + Math.random() * 0.85
+        : inBand
+          ? 1.1 + Math.random() * 1.5
+          : 1.4 + Math.random() * 2.4;
       phases[i] = Math.random() * Math.PI * 2;
     }
 
@@ -863,18 +906,9 @@ export class SolarSystemScene {
     this.solarSystemGroup.visible = false;
     this.scene.add(this.solarSystemGroup);
 
-    // Subtle golden zodiacal / protoplanetary dust swirl disc around the Sun (inspired by IMG_8688.PNG)
-    this.eclipticDustMesh = new THREE.Mesh(
-      new THREE.PlaneGeometry(118, 118),
-      new THREE.MeshBasicMaterial({
-        map: createEclipticDustDiscTexture(),
-        transparent: true,
-        opacity: 0.78,
-        blending: THREE.AdditiveBlending,
-        side: THREE.DoubleSide,
-        depthWrite: false,
-      })
-    );
+    // Animated volumetric logarithmic spiral solar dust disc (inspired by IMG_8688.PNG)
+    this.dustDiscMat = createSpiralDustDiscMaterial();
+    this.eclipticDustMesh = new THREE.Mesh(new THREE.PlaneGeometry(116, 116), this.dustDiscMat);
     this.eclipticDustMesh.rotation.x = -Math.PI / 2;
     this.eclipticDustMesh.position.y = 1.12;
     this.solarSystemGroup.add(this.eclipticDustMesh);
@@ -1634,6 +1668,13 @@ export class SolarSystemScene {
       if (!store.get().introReady) store.set({ introReady: true });
     }, 1100);
 
+    // Load bundled real 4K ESO 360° Milky Way photographic skybox panorama
+    loader.load(TEXTURE_URLS.milkyWay4k, (mwTex) => {
+      mwTex.colorSpace = THREE.SRGBColorSpace;
+      mwTex.anisotropy = 8;
+      this.skyboxMat.uniforms.uSkyMap.value = mwTex;
+    });
+
     loader.load(
       TEXTURE_URLS.earthDay,
       (dayTex) => {
@@ -2249,8 +2290,9 @@ export class SolarSystemScene {
       this.updateCosmosJourney(cosmosDt);
     }
 
-    // Animated solar plasma, prominences, lens flare, aurora & twinkling stars
+    // Animated solar plasma, cinematic skybox nebula, prominences, lens flare, aurora & twinkling stars
     this.sunPlasmaMat.uniforms.uTime.value = elapsed;
+    if (this.skyboxMat) this.skyboxMat.uniforms.uTime.value = elapsed;
     if (this.starsMat) this.starsMat.uniforms.uTime.value = elapsed;
     if (this.auroraMat) this.auroraMat.uniforms.uTime.value = elapsed;
     if (this.sunProminencesGroup) this.sunProminencesGroup.rotation.y = elapsed * 0.035;
@@ -2268,10 +2310,10 @@ export class SolarSystemScene {
       this.syncTellurionDrop();
     }
 
-    // Slowly rotate asteroid belt & golden ecliptic zodiacal dust swirl
+    // Slowly rotate asteroid belt & animate volumetric spiral solar dust disc
     if (this.solarSystemGroup.visible) {
       if (this.asteroidBelt) this.asteroidBelt.rotation.y = elapsed * 0.012;
-      if (this.eclipticDustMesh) this.eclipticDustMesh.rotation.z = -elapsed * 0.018;
+      if (this.dustDiscMat) this.dustDiscMat.uniforms.uTime.value = elapsed;
     }
 
     // Smooth ISS orbital motion around Earth (gentle speed when focused)

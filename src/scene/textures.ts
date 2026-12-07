@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 
 export const TEXTURE_URLS = {
+  milkyWay4k: './textures/eso_milky_way_4k.jpg',
   earthDay: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r169/examples/textures/planets/earth_atmos_2048.jpg',
   earthNormal: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r169/examples/textures/planets/earth_normal_2048.jpg',
   earthSpecular: 'https://cdn.jsdelivr.net/gh/mrdoob/three.js@r169/examples/textures/planets/earth_specular_2048.jpg',
@@ -529,6 +530,68 @@ export function createEclipticDustDiscTexture(): THREE.CanvasTexture {
     ctx.lineCap = 'round';
     ctx.stroke();
   }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
+/**
+ * Photorealistic Deep-Field Edge-On / Inclined Spiral Galaxy Texture (Andromeda M31 / Sombrero M104 style):
+ * - Pinpoint bright stellar nucleus, soft gossamer elliptical stellar disc, and delicate dark equatorial dust lane
+ * - No cartoonish thick S-arms
+ */
+export function createSpiralGalaxySpriteTexture(warmTint = true): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+  const cx = 128;
+  const cy = 128;
+
+  ctx.clearRect(0, 0, 256, 256);
+
+  // 1. Inclined elliptical galactic disc (aspect 1 : 0.26 like distant Andromeda in IMG_8688.PNG)
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.scale(1.0, 0.26);
+
+  const outerDisc = ctx.createRadialGradient(0, 0, 2, 0, 0, 118);
+  outerDisc.addColorStop(0.0, 'rgba(255, 250, 238, 0.92)');
+  outerDisc.addColorStop(0.18, warmTint ? 'rgba(251, 207, 145, 0.58)' : 'rgba(191, 219, 254, 0.56)');
+  outerDisc.addColorStop(0.48, warmTint ? 'rgba(180, 140, 195, 0.16)' : 'rgba(125, 165, 235, 0.16)');
+  outerDisc.addColorStop(0.82, 'rgba(71, 85, 135, 0.04)');
+  outerDisc.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = outerDisc;
+  ctx.beginPath();
+  ctx.arc(0, 0, 118, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Subtle concentric star-forming ring glow
+  ctx.strokeStyle = warmTint ? 'rgba(253, 224, 171, 0.16)' : 'rgba(186, 230, 253, 0.18)';
+  ctx.lineWidth = 7;
+  ctx.beginPath();
+  ctx.arc(0, 0, 56, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Subtle dark dust lane silhouette along the near edge
+  const dustLane = ctx.createLinearGradient(0, 4, 0, 24);
+  dustLane.addColorStop(0, 'rgba(2, 4, 10, 0)');
+  dustLane.addColorStop(0.5, 'rgba(2, 4, 10, 0.42)');
+  dustLane.addColorStop(1, 'rgba(2, 4, 10, 0)');
+  ctx.fillStyle = dustLane;
+  ctx.fillRect(-76, 4, 152, 18);
+  ctx.restore();
+
+  // 2. Crisp spherical central galactic bulge (pinpoint bright core)
+  const core = ctx.createRadialGradient(cx, cy, 0, cx, cy, 24);
+  core.addColorStop(0.0, 'rgba(255, 255, 250, 0.98)');
+  core.addColorStop(0.3, warmTint ? 'rgba(253, 215, 150, 0.55)' : 'rgba(219, 234, 254, 0.55)');
+  core.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = core;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 24, 0, Math.PI * 2);
+  ctx.fill();
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;

@@ -15,7 +15,7 @@ Vite, TypeScript ve Three.js ile geliştirilmiş; gerçek Kepler eliptik yörün
   - NASA 2K Dünya uydu görüntüsü, **normal map dağ/kıta kabartması**, dönen bulut katmanı ve **yüzeye düşen yumuşak bulut gölgeleri**, Rayleigh gün batımı saçılması, gerçek **NASA Black Marble** gece şehir ışıkları ve canlı Kutup Işıkları (Aurora Borealis & Australis).
   - Tüm gezegenler için 2K dokular, Satürn halkaları üzerinde gerçek zamanlı gezegen gölgesi ve Uranüs'ün dikey buz halkaları.
   - 3D gürültülü dinamik Güneş plazma fotosferi, plazma kemerleri, korona halesi, Fresnel yumuşatmalı hacimsel ışık huzmesi ve seçici `UnrealBloomPass`.
-  - Gerçek J2000 RA/Dec koordinatlı 14 ana & Zodyak takımyıldızı katmanı, parlak amber/eflatun galaktik çekirdekli Samanyolu ve uzak sarmal galaksiler.
+  - Gerçek **ESO 4K 360° Samanyolu fotoğrafik panoraması** (CC-BY 4.0 ESO/S. Brunier) üzerine özel GLSL HDR renk derecelendirme & H-alpha/O-III bulutsu katmanı, karanlık toz yarıkları (Great Rift), uzak Andromeda ölçekli derin uzay galaksileri, gerçek J2000 RA/Dec koordinatlı 14 takımyıldız ve Güneş Sistemi modunda logaritmik sarmal altın ön-gezegen toz dalgaları.
   - Güneş tutulmasında Dünya yüzeyine düşen gerçek Ay gölgesi + 3D umbra/penumbra konisi; Ay tutulmasında Kanlı Ay efekti.
 - **Pro-Grade Masaüstü & Mobil Gözlemevi Arayüzü:**
   - Masaüstünde ince sol ikon şeridi + tek açılır sekmeli cam çekmece; mobilde taşmayan 2 katmanlı üst bar, başparmak bölgesi 4 sekmeli alt çubuk ve cam **Bottom Sheet**.

@@ -515,3 +515,183 @@ export function createTwinklingStarsMaterial(): THREE.ShaderMaterial {
     blending: THREE.AdditiveBlending,
   });
 }
+
+/**
+ * Cinematic 360° Deep-Space Skybox GLSL Shader:
+ * - Renders the real ESO 4K Milky Way photographic panorama
+ * - Enhances dynamic range (deep obsidian voids, glowing amber/magenta Sagittarius bulge, crisp dark dust rifts)
+ * - Adds subtle volumetric animated H-alpha / O-III cosmic nebula shimmer along the galactic plane
+ */
+export function createCinematicSkyboxMaterial(skyMap: THREE.Texture): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uSkyMap: { value: skyMap },
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vDir;
+      void main() {
+        vUv = uv;
+        vDir = normalize(position);
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform sampler2D uSkyMap;
+      uniform float uTime;
+      varying vec2 vUv;
+      varying vec3 vDir;
+
+      float hash3(vec3 p) {
+        p = fract(p * 0.3183099 + 0.1);
+        p *= 17.0;
+        return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+      }
+
+      float noise3(vec3 x) {
+        vec3 i = floor(x);
+        vec3 f = fract(x);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(mix(hash3(i + vec3(0,0,0)), hash3(i + vec3(1,0,0)), f.x),
+              mix(hash3(i + vec3(0,1,0)), hash3(i + vec3(1,1,0)), f.x), f.y),
+          mix(mix(hash3(i + vec3(0,0,1)), hash3(i + vec3(1,0,1)), f.x),
+              mix(hash3(i + vec3(0,1,1)), hash3(i + vec3(1,1,1)), f.x), f.y),
+          f.z
+        );
+      }
+
+      float fbm3(vec3 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise3(p);
+          p = p * 2.07 + vec3(0.13, -0.17, 0.21);
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec3 tex = texture2D(uSkyMap, vUv).rgb;
+        float lum = dot(tex, vec3(0.299, 0.587, 0.114));
+
+        // High-contrast cinematic grade with highlight compression:
+        // keeps dark space pitch-obsidian AND preserves every fine dark dust filament inside the bright Sagittarius core!
+        vec3 crushed = max(tex - vec3(0.018), vec3(0.0));
+        vec3 contrast = pow(crushed, vec3(1.22)) * 1.42;
+
+        // Emphasize warm golden-amber galactic bulge & subtle H-alpha rose/indigo emission nebulae (like IMG_8688.PNG)
+        float bandMask = exp(-pow((vUv.y - 0.5) * 5.2, 2.0));
+        float coreMask = exp(-pow((vUv.x - 0.5) * 3.8, 2.0)) * bandMask;
+
+        // Subtle slowly drifting 3D FBM cosmic nebula veil along the galactic plane
+        vec3 np = vDir * 3.8;
+        float neb1 = fbm3(np + vec3(uTime * 0.004, -uTime * 0.003, uTime * 0.002));
+        float neb2 = fbm3(np * 2.3 - vec3(uTime * 0.005, uTime * 0.003, 0.0) + neb1);
+
+        vec3 warmCoreTint = vec3(1.0, 0.48, 0.14) * coreMask * smoothstep(0.07, 0.50, lum) * 0.42;
+        vec3 magentaHAlpha = vec3(0.86, 0.26, 0.58) * bandMask * smoothstep(0.44, 0.84, neb2) * smoothstep(0.06, 0.34, lum) * 0.26;
+        vec3 cyanOIII = vec3(0.22, 0.56, 0.98) * bandMask * smoothstep(0.42, 0.82, neb1) * smoothstep(0.04, 0.30, lum) * 0.20;
+
+        vec3 rawCol = contrast + warmCoreTint + magentaHAlpha + cyanOIII;
+        // Soft shoulder roll-off below bloom threshold (0.82) so dark Great Rift dust lanes stay razor-sharp
+        vec3 finalCol = (rawCol * 0.84) / (vec3(1.0) + rawCol * 0.68);
+        gl_FragColor = vec4(finalCol, 1.0);
+        #include <tonemapping_fragment>
+        #include <colorspace_fragment>
+      }
+    `,
+    side: THREE.BackSide,
+    depthWrite: false,
+  });
+}
+
+/**
+ * Animated Volumetric Logarithmic Spiral Solar Dust Disc Shader (inspired by IMG_8688.PNG):
+ * - Crisp sculpted golden protoplanetary dust waves & dark orbital gaps illuminated radially by the Sun
+ */
+export function createSpiralDustDiscMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+
+      float hash2(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float noise2(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash2(i), hash2(i + vec2(1.0, 0.0)), f.x),
+          mix(hash2(i + vec2(0.0, 1.0)), hash2(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      float fbm2(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * noise2(p);
+          p *= 2.04;
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 1.0 || r < 0.055) discard;
+
+        float angle = atan(p.y, p.x);
+        // Sculpted logarithmic spiral waves & gossamer concentric dust ridges (like IMG_8688.PNG)
+        float spiral1 = sin(angle * 2.0 - log(r + 0.065) * 10.5 - uTime * 0.16);
+        float spiral2 = sin(angle * 3.0 - log(r + 0.085) * 15.5 + uTime * 0.09);
+        float ridge = pow(0.5 + 0.5 * (spiral1 * 0.65 + spiral2 * 0.35), 2.8);
+
+        vec2 flowUv = vec2(cos(angle - uTime * 0.025), sin(angle - uTime * 0.025)) * r * 6.5;
+        float dustNoise = fbm2(flowUv + vec2(r * 5.5 - uTime * 0.04, ridge));
+        float fineLanes = pow(0.5 + 0.5 * sin(r * 56.0 + dustNoise * 3.8 - spiral1 * 1.4), 2.4);
+
+        // Outer icy-silver Kuiper dust streamer (matching the outer luminous filament in IMG_8688.PNG)
+        float outerFilament = exp(-pow((r - 0.64 + 0.03 * sin(angle * 2.0 + dustNoise * 2.5)) * 18.0, 2.0));
+
+        float radialFalloff = pow(1.0 - smoothstep(0.055, 0.98, r), 2.15);
+        float innerCut = smoothstep(0.055, 0.10, r);
+
+        vec3 hotGold = vec3(1.0, 0.74, 0.28);
+        vec3 deepAmber = vec3(0.88, 0.40, 0.10);
+        vec3 outerCosmic = vec3(0.42, 0.62, 0.92);
+
+        vec3 col = mix(hotGold, deepAmber, smoothstep(0.08, 0.38, r));
+        col = mix(col, outerCosmic, smoothstep(0.44, 0.85, r));
+
+        float structure = 0.09 + 0.72 * ridge * (0.35 + 0.65 * fineLanes) + 0.24 * dustNoise * fineLanes;
+        float alpha = radialFalloff * innerCut * structure * 0.46 + outerFilament * (0.35 + 0.65 * dustNoise) * 0.14;
+        if (alpha < 0.004) discard;
+
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+}
