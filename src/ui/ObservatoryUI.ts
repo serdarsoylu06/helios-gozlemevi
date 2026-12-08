@@ -19,7 +19,7 @@ import {
   getSeasonForLatitude,
   julianDateToDate,
 } from '../astronomy/ephemeris';
-import { AppState, DrawerTab, store } from '../state/store';
+import { AppState, CosmosSubView, DrawerTab, store } from '../state/store';
 
 const ICON_PAUSE =
   '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></svg>';
@@ -265,25 +265,43 @@ export class ObservatoryUI {
         </div>
       </header>
 
-      <!-- Kozmik Akış (Galaktik Dalga & Hubble Genişlemesi) Telemetri Kartı -->
-      <div id="ui-cosmos-hud" class="hidden absolute top-24 md:top-16 right-3 md:right-5 w-[270px] sm:w-[300px] obs-glass p-3 rounded-2xl pointer-events-auto border border-amber-400/30 z-20 space-y-2">
-        <div class="flex items-center justify-between">
-          <span class="text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-300">Galaktik Dalga &amp; Hubble</span>
-          <span class="text-[9.5px] font-mono-num px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-300 border border-rose-400/30">H₀ ≈ 70 km/s/Mpc</span>
+      <!-- Kozmik Akış (Galaktik Dalga · 60° Helisel Burgu · Hubble Genişlemesi) Profesyonel Telemetri & Kontrol Kartı -->
+      <div id="ui-cosmos-hud" class="hidden absolute top-[86px] left-3 right-3 sm:left-auto sm:w-[325px] md:top-16 md:right-5 obs-glass p-3 rounded-2xl pointer-events-auto border border-amber-400/30 z-20 space-y-2.5">
+        <div class="flex items-center justify-between gap-2">
+          <span class="text-[10px] font-semibold uppercase tracking-[0.14em] text-amber-300">Kozmik Akış Analizi</span>
+          <span id="ui-cosmos-badge" class="text-[9.5px] font-mono-num px-1.5 py-0.5 rounded bg-amber-400/15 text-amber-200 border border-amber-400/30">220 km/s · ±100 IY</span>
         </div>
-        <p class="text-[10.5px] text-slate-300 leading-relaxed">
-          Güneş Samanyolu merkezini <strong>220 km/s</strong> hızla dolanırken galaktik düzlemde dalga gibi yükselip alçalır; gezegenler 60° eğik helisel iz çizer. Dışta uzak galaksiler <strong>uzayın genişlemesiyle</strong> hızlanarak uzaklaşır ve ışıkları <strong>kızıla kayar (redshift)</strong>.
+
+        <!-- 3 Alt Ölçek Seçici: Galaktik Dalga | 60° Burgu | Hubble (z) -->
+        <div class="grid grid-cols-3 gap-1 p-1 rounded-xl bg-black/35 border border-white/[0.08]" role="group" aria-label="Kozmik Akış Alt Görünümü">
+          <button data-cosmos-view="wave" class="cosmos-view-btn px-2 py-1.5 rounded-lg text-[10.5px] font-semibold transition-all">Dalga</button>
+          <button data-cosmos-view="helix" class="cosmos-view-btn px-2 py-1.5 rounded-lg text-[10.5px] font-semibold transition-all">60° Burgu</button>
+          <button data-cosmos-view="hubble" class="cosmos-view-btn px-2 py-1.5 rounded-lg text-[10.5px] font-semibold transition-all">Hubble (z)</button>
+        </div>
+
+        <!-- Canlı Galaktik Düzlem (Z) İrtifa Ölçeri (wave & helix modlarında görünür) -->
+        <div id="ui-cosmos-z-box" class="obs-subcard px-2.5 py-1.5 rounded-xl space-y-1">
+          <div class="flex items-center justify-between text-[9.5px] font-mono-num">
+            <span class="text-slate-400 uppercase">Galaktik Düzlem (Z)</span>
+            <strong id="ui-cosmos-z-val" class="text-amber-200">+82 IY · Kuzey</strong>
+          </div>
+          <div class="relative h-1.5 rounded-full bg-white/10 overflow-hidden">
+            <div class="absolute inset-y-0 left-1/2 w-[1px] bg-white/40"></div>
+            <span id="ui-cosmos-z-bar" class="absolute top-1/2 -translate-y-1/2 -translate-x-1/2 w-2.5 h-2.5 rounded-full bg-amber-400 shadow" style="left:82%"></span>
+          </div>
+          <div class="flex justify-between text-[8px] font-mono-num text-slate-500">
+            <span>-100 IY (Güney)</span>
+            <span>0 (Düzlem)</span>
+            <span>+100 IY (Kuzey)</span>
+          </div>
+        </div>
+
+        <p id="ui-cosmos-desc" class="hidden sm:block text-[10.5px] text-slate-300 leading-relaxed">
+          Güneş Samanyolu merkezini (~26.000 IY) dolanırken galaktik düzlemin (Z=0) kuzey ve güneyine sinüzoidal dalga gibi yükselip alçalır.
         </p>
-        <div class="grid grid-cols-2 gap-1.5 text-[10px] font-mono-num">
-          <div class="obs-subcard px-2 py-1.5 rounded-lg">
-            <span class="text-[8.5px] text-slate-400 block uppercase">Galaktik Tur</span>
-            <strong class="text-amber-200">~225 Milyon Yıl</strong>
-          </div>
-          <div class="obs-subcard px-2 py-1.5 rounded-lg">
-            <span class="text-[8.5px] text-slate-400 block uppercase">Dikey Salınım</span>
-            <strong class="text-sky-300">±100 Işık Yılı</strong>
-          </div>
-        </div>
+
+        <!-- Görsel Renk & Vektör Anahtarı (Legend) -->
+        <div id="ui-cosmos-legend" class="hidden sm:block pt-1.5 border-t border-white/10 space-y-1 text-[9.5px] text-slate-300"></div>
       </div>
 
       <!-- Mobil Bottom Sheet Arka Plan Karartması -->
@@ -626,6 +644,14 @@ export class ObservatoryUI {
       });
     });
 
+    // Cosmos sub-view switcher (Galaktik Dalga | 60° Burgu | Hubble)
+    this.root.querySelectorAll<HTMLButtonElement>('.cosmos-view-btn').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const cosmosView = btn.dataset.cosmosView as CosmosSubView;
+        store.set({ cosmosView });
+      });
+    });
+
     // Desktop left rail & Mobile bottom tab bar
     this.root.querySelectorAll<HTMLButtonElement>('.rail-btn, .mobile-tab-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -909,7 +935,7 @@ export class ObservatoryUI {
     }
 
     // Mode buttons & Cosmos HUD card
-    if (changed.has('mode') || changed.has('presentationMode')) {
+    if (changed.has('mode') || changed.has('presentationMode') || changed.has('cosmosView')) {
       this.root.querySelectorAll<HTMLButtonElement>('.mode-btn').forEach((btn) => {
         const active = btn.dataset.mode === state.mode;
         btn.className = active
@@ -922,6 +948,55 @@ export class ObservatoryUI {
           'hidden',
           state.mode !== 'cosmos' || state.presentationMode
         );
+      }
+
+      this.root.querySelectorAll<HTMLButtonElement>('.cosmos-view-btn').forEach((btn) => {
+        const active = btn.dataset.cosmosView === state.cosmosView;
+        btn.className = active
+          ? 'cosmos-view-btn px-2 py-1.5 rounded-lg text-[10.5px] font-semibold transition-all bg-amber-400 text-slate-950 shadow-sm'
+          : 'cosmos-view-btn px-2 py-1.5 rounded-lg text-[10.5px] font-medium transition-all text-slate-300 hover:text-white hover:bg-white/5';
+      });
+
+      const badgeEl = document.getElementById('ui-cosmos-badge');
+      const descEl = document.getElementById('ui-cosmos-desc');
+      const legendEl = document.getElementById('ui-cosmos-legend');
+      const zBoxEl = document.getElementById('ui-cosmos-z-box');
+
+      if (badgeEl && descEl && legendEl && zBoxEl) {
+        if (state.cosmosView === 'wave') {
+          zBoxEl.classList.remove('hidden');
+          badgeEl.textContent = '220 km/s · ~225 My';
+          badgeEl.className =
+            'text-[9.5px] font-mono-num px-1.5 py-0.5 rounded bg-amber-400/15 text-amber-200 border border-amber-400/30';
+          descEl.innerHTML =
+            'Güneş Samanyolu merkezini (<strong>26.000 IY</strong>) dolanırken galaktik düzlemin (Z=0) kuzey ve güneyine dalga gibi yükselip alçalır.';
+          legendEl.innerHTML = `
+            <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span><span><strong>Altın Dalga Perdesi:</strong> Kuzey salınım (+Z)</span></div>
+            <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-sky-400 shrink-0"></span><span><strong>Mavi Perde &amp; Halka:</strong> Güney (-Z) ve Z=0 izdüşümü</span></div>
+          `;
+        } else if (state.cosmosView === 'helix') {
+          zBoxEl.classList.remove('hidden');
+          badgeEl.textContent = '60.2° Ekliptik Eğim';
+          badgeEl.className =
+            'text-[9.5px] font-mono-num px-1.5 py-0.5 rounded bg-sky-400/15 text-sky-200 border border-sky-400/30';
+          descEl.innerHTML =
+            'Tutulum düzlemi Güneş’in <strong>220 km/s</strong> galaktik hız vektörüne <strong>60° eğik</strong> olduğu için gezegenler uzayda 3B helisel burgu çizer.';
+          legendEl.innerHTML = `
+            <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-yellow-300 shrink-0"></span><span><strong>Sarı Vektör Oku:</strong> Güneş galaktik ilerleme yönü</span></div>
+            <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-sky-400 shrink-0"></span><span><strong>Mavi Disk &amp; Şeritler:</strong> 60° ekliptik düzlem &amp; helisler</span></div>
+          `;
+        } else {
+          zBoxEl.classList.add('hidden');
+          badgeEl.textContent = 'H₀ ≈ 70 km/s/Mpc';
+          badgeEl.className =
+            'text-[9.5px] font-mono-num px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-200 border border-rose-400/30';
+          descEl.innerHTML =
+            'Kozmik ölçekte <strong>uzay-zaman dokusunun kendisi</strong> genişler; uzak galaksiler <strong>v = H₀·d</strong> ile hızlanarak uzaklaşır ve ışıkları kızıla kayar.';
+          legendEl.innerHTML = `
+            <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-sky-300 shrink-0"></span><span><strong>Mavi → Altın Galaksi:</strong> Yakın/orta mesafe (z &lt; 0.8)</span></div>
+            <div class="flex items-center gap-2"><span class="w-2 h-2 rounded-full bg-rose-500 shrink-0"></span><span><strong>Kızıl Galaksi &amp; İz:</strong> Yüksek kızıla kayma (z &gt; 1.5)</span></div>
+          `;
+        }
       }
     }
 

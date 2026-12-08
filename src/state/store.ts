@@ -8,6 +8,7 @@ export interface CustomPin {
 }
 
 export type DrawerTab = 'ephemeris' | 'location' | 'body' | 'layers' | null;
+export type CosmosSubView = 'wave' | 'helix' | 'hubble';
 
 export interface AppState {
   jd: number;
@@ -15,6 +16,7 @@ export interface AppState {
   simSpeed: number; // days per second multiplier (1.0 = ~10.8 days/sec)
   planetScale: number;
   mode: SimMode;
+  cosmosView: CosmosSubView;
   selectedBody: BodyId;
   cameraPreset: CameraPreset;
   selectedCityId: string;
@@ -75,12 +77,20 @@ function getInitialMode(): SimMode {
   return 'tellurion';
 }
 
+function getInitialCosmosView(): CosmosSubView {
+  if (typeof window === 'undefined') return 'wave';
+  const c = new URLSearchParams(window.location.search).get('cosmos');
+  if (c === 'wave' || c === 'helix' || c === 'hubble') return c;
+  return 'wave';
+}
+
 export const store = new Store({
   jd: dateToJulianDate(new Date('2026-03-21T12:00:00Z')),
   isPlaying: true,
   simSpeed: 1.0,
   planetScale: 1.0,
   mode: getInitialMode(),
+  cosmosView: getInitialCosmosView(),
   selectedBody: 'earth',
   cameraPreset: 'default',
   selectedCityId: CITIES[0].id,

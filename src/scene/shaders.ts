@@ -695,3 +695,117 @@ export function createSpiralDustDiscMaterial(): THREE.ShaderMaterial {
     depthWrite: false,
   });
 }
+
+/**
+ * Volumetric 4-Arm Barred Spiral Milky Way Midplane GLSL Shader for "Kozmik Akış" Mode:
+ * - Renders silky logarithmic spiral arms, golden Sagittarius A* central bar, dark dust lanes,
+ *   and subtle galactocentric polar coordinate grid lines on the Z=0 Galactic Plane
+ */
+export function createMilkyWayDiscMaterial(): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: {
+      uTime: { value: 0 },
+    },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      void main() {
+        vUv = uv;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uTime;
+      varying vec2 vUv;
+
+      float hash21(vec2 p) {
+        return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453123);
+      }
+
+      float vnoise(vec2 p) {
+        vec2 i = floor(p);
+        vec2 f = fract(p);
+        f = f * f * (3.0 - 2.0 * f);
+        return mix(
+          mix(hash21(i), hash21(i + vec2(1.0, 0.0)), f.x),
+          mix(hash21(i + vec2(0.0, 1.0)), hash21(i + vec2(1.0, 1.0)), f.x),
+          f.y
+        );
+      }
+
+      float fbm(vec2 p) {
+        float v = 0.0;
+        float a = 0.5;
+        for (int i = 0; i < 4; i++) {
+          v += a * vnoise(p);
+          p *= 2.05;
+          a *= 0.5;
+        }
+        return v;
+      }
+
+      void main() {
+        vec2 p = (vUv - 0.5) * 2.0;
+        float r = length(p);
+        if (r > 1.0) discard;
+
+        // Slowly rotate spiral galaxy field
+        float rot = uTime * 0.032;
+        float c = cos(rot);
+        float s = sin(rot);
+        vec2 pr = vec2(p.x * c - p.y * s, p.x * s + p.y * c);
+        float ang = atan(pr.y, pr.x);
+
+        // Central Galactic Bar + glowing Sagittarius A* bulge
+        vec2 barP = vec2(pr.x * 0.58, pr.y * 1.45);
+        float barMask = exp(-dot(barP, barP) * 26.0);
+        float corePin = exp(-r * r * 140.0);
+
+        // 2 primary + 2 secondary logarithmic spiral arms (Scutum-Centaurus, Perseus, Sagittarius, Norma)
+        float logR = log(max(r, 0.045));
+        float armPhase2 = ang * 2.0 - logR * 5.4;
+        float armPhase4 = ang * 4.0 - logR * 10.8 + 0.6;
+        float primaryArms = pow(0.5 + 0.5 * cos(armPhase2), 2.8);
+        float secondaryArms = pow(0.5 + 0.5 * cos(armPhase4), 3.6);
+
+        float cloudFbm = fbm(pr * 7.5 + vec2(primaryArms * 0.8, -secondaryArms * 0.6));
+        float fineDust = fbm(pr * 18.0 + cloudFbm * 1.6);
+
+        // Crisp concentric stardust rings (matching the luminous concentric trails in image.png)
+        float dustRings = pow(0.5 + 0.5 * sin(r * 46.0 + cloudFbm * 2.4), 3.0) * 0.35;
+
+        // Dark dust lane carving along inner spiral edge
+        float dustCarve = smoothstep(0.22, 0.68, fineDust + 0.25);
+
+        float discEnvelope = smoothstep(1.0, 0.14, r) * smoothstep(0.03, 0.13, r);
+        float spiralDensity = (primaryArms * 0.68 + secondaryArms * 0.38 + dustRings) * discEnvelope * dustCarve;
+
+        vec3 coreGold = vec3(1.0, 0.76, 0.32);
+        vec3 warmAmber = vec3(0.96, 0.52, 0.14);
+        vec3 obBlue = vec3(0.32, 0.64, 0.98);
+        vec3 hiiRose = vec3(0.92, 0.34, 0.62);
+
+        vec3 armCol = mix(warmAmber, obBlue, smoothstep(0.14, 0.68, r));
+        armCol = mix(armCol, hiiRose, smoothstep(0.58, 0.86, fineDust) * primaryArms * 0.5);
+
+        vec3 rawCol = armCol * spiralDensity * (0.52 + 0.75 * cloudFbm)
+                    + coreGold * (barMask * 0.52 + corePin * 0.46);
+
+        // Subtle scientific galactocentric polar grid on Galactic Midplane (Z = 0)
+        float ringGrid = smoothstep(0.965, 0.998, cos(r * 31.4159));
+        float spokeGrid = smoothstep(0.992, 0.9995, cos(ang * 12.0)) * smoothstep(0.08, 0.2, r);
+        float gridMask = (ringGrid * 0.065 + spokeGrid * 0.04) * smoothstep(0.96, 0.35, r);
+        rawCol += vec3(0.35, 0.68, 0.95) * gridMask;
+
+        // Smooth shoulder compression below bloom threshold so spiral arms & bar never blow out to white
+        vec3 col = (rawCol * 0.84) / (vec3(1.0) + rawCol * 0.52);
+        float alpha = clamp((spiralDensity * 0.56 + barMask * 0.54 + corePin * 0.58 + gridMask), 0.0, 0.78);
+        if (alpha < 0.004) discard;
+        gl_FragColor = vec4(col, alpha);
+      }
+    `,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+    depthWrite: false,
+  });
+}

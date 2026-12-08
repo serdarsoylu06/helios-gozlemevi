@@ -22,12 +22,13 @@ import {
   julianDateToDate,
 } from '../astronomy/ephemeris';
 import { CONSTELLATIONS, raDecToEclipticVec3 } from '../astronomy/constellations';
-import { AppState, store } from '../state/store';
+import { AppState, CosmosSubView, store } from '../state/store';
 import {
   createAuroraMaterial,
   createCinematicSkyboxMaterial,
   createEarthAtmosphereMaterial,
   createEarthDayNightMaterial,
+  createMilkyWayDiscMaterial,
   createPlanetAtmosphereMaterial,
   createSaturnRingShadowMaterial,
   createSpiralDustDiscMaterial,
@@ -70,6 +71,14 @@ interface LabelEntry {
   target: THREE.Object3D;
   yOffset: number;
   visibleIn: SimMode[];
+  cosmosViews?: CosmosSubView[];
+}
+
+interface VolumetricRibbon {
+  mesh: THREE.Mesh;
+  positions: Float32Array;
+  segments: number;
+  halfWidth: number;
 }
 
 interface CosmosPlanetHelix {
@@ -78,7 +87,14 @@ interface CosmosPlanetHelix {
   orbitRadius: number;
   angularSpeed: number;
   phase: number;
-  trailLine: THREE.Line;
+  ribbon: VolumetricRibbon;
+}
+
+interface HubbleGalaxyItem {
+  sprite: THREE.Sprite;
+  dir: THREE.Vector3;
+  baseProgress: number;
+  baseScale: number;
 }
 
 export class SolarSystemScene {
@@ -146,15 +162,26 @@ export class SolarSystemScene {
 
   // 4th Mode: Galactic Wave Journey & Hubble Expanding Universe ("Kozmik Akış")
   private cosmosGroup!: THREE.Group;
-  private cosmosSunGroup!: THREE.Group;
-  private cosmosSunTrail!: THREE.Line;
+  private cosmosWaveSystemGroup!: THREE.Group;
+  private cosmosMilkyWayMat!: THREE.ShaderMaterial;
   private cosmosGalacticDisc!: THREE.Points;
+  private cosmosSunGroup!: THREE.Group;
+  private cosmosEclipticFrame!: THREE.Group;
+  private cosmosMidplaneNode!: THREE.Group;
+  private cosmosDropLaserGeo!: THREE.BufferGeometry;
+  private cosmosWaveCurtainGeo!: THREE.BufferGeometry;
+  private cosmosAltitudeTicksGeo!: THREE.BufferGeometry;
+  private cosmosSunRibbon!: VolumetricRibbon;
+  private cosmosSunSampleBuf = new Float32Array(160 * 3);
+  private cosmosPlanetSampleBuf = new Float32Array(140 * 3);
   private cosmosPlanetHelices: CosmosPlanetHelix[] = [];
-  private cosmosHubblePoints!: THREE.Points;
-  private cosmosHubbleBaseDirs!: Float32Array;
-  private cosmosHubbleRadii!: Float32Array;
+  private cosmosHubbleGroup!: THREE.Group;
+  private cosmosHubbleGalaxies: HubbleGalaxyItem[] = [];
+  private cosmosHubbleStreaksGeo!: THREE.BufferGeometry;
   private cosmosMetricRings: THREE.Mesh[] = [];
-  private cosmosTime = 0;
+  private cosmosTime = 2.45;
+  private cosmosPrevSunWorld = new THREE.Vector3();
+  private cosmosDomTick = 0;
 
   private planetRigs = new Map<BodyId, PlanetRig>();
   private labels = new Map<string, LabelEntry>();
@@ -1246,24 +1273,147 @@ export class SolarSystemScene {
   }
 
   /**
-   * 4th Mode — "Kozmik Akış" (Galactic Wave Journey & Hubble Expanding Universe):
-   * 1. Luminous 4-arm barred spiral Milky Way galaxy with glowing golden Sagittarius A* bulge
-   * 2. Sun weaving above & below the galactic plane (~220 km/s, 60° tilted helical planet trails — inspired by image.png)
-   * 3. Radially receding Hubble Flow galaxies shifting from blue-white to deep cosmological redshift + metric scale rings
+   * Creates a crossed-quad 3D volumetric glowing ribbon (thick from every camera angle, unlike 1px THREE.Line)
+   */
+  private createVolumetricRibbon(
+    segments: number,
+    halfWidth: number,
+    colorHex: string,
+    opacity = 0.92
+  ): VolumetricRibbon {
+    const vertCount = segments * 4; // 2 perpendicular strips * 2 verts per sample
+    const positions = new Float32Array(vertCount * 3);
+    const colors = new Float32Array(vertCount * 3);
+    const indices: number[] = [];
+
+    const baseCol = new THREE.Color(colorHex);
+    const hotCol = new THREE.Color('#ffffff');
+    const tmp = new THREE.Color();
+
+    for (let i = 0; i < segments; i++) {
+      const t = i / (segments - 1); // 0 = tail, 1 = head
+      const fade = Math.pow(t, 1.55) * 0.78;
+      tmp.copy(baseCol).lerp(hotCol, Math.pow(t, 4.0) * 0.16);
+      const r = tmp.r * fade;
+      const g = tmp.g * fade;
+      const b = tmp.b * fade;
+
+      // Strip A (indices 2*i, 2*i+1) & Strip B (indices 2*segments + 2*i, 2*segments + 2*i+1)
+      const a0 = i * 2;
+      const a1 = i * 2 + 1;
+      const b0 = segments * 2 + i * 2;
+      const b1 = segments * 2 + i * 2 + 1;
+      for (const vi of [a0, a1, b0, b1]) {
+        colors[vi * 3] = r;
+        colors[vi * 3 + 1] = g;
+        colors[vi * 3 + 2] = b;
+      }
+
+      if (i < segments - 1) {
+        const na0 = (i + 1) * 2;
+        const na1 = (i + 1) * 2 + 1;
+        indices.push(a0, a1, na0, a1, na1, na0);
+
+        const nb0 = segments * 2 + (i + 1) * 2;
+        const nb1 = segments * 2 + (i + 1) * 2 + 1;
+        indices.push(b0, b1, nb0, b1, nb1, nb0);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setIndex(indices);
+
+    const mesh = new THREE.Mesh(
+      geo,
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    mesh.frustumCulled = false;
+    return { mesh, positions, segments, halfWidth };
+  }
+
+  private updateVolumetricRibbon(ribbon: VolumetricRibbon, samplePts: Float32Array): void {
+    const N = ribbon.segments;
+    const pos = ribbon.positions;
+    const hw = ribbon.halfWidth;
+
+    for (let i = 0; i < N; i++) {
+      const px = samplePts[i * 3];
+      const py = samplePts[i * 3 + 1];
+      const pz = samplePts[i * 3 + 2];
+
+      const iPrev = Math.max(0, i - 1);
+      const iNext = Math.min(N - 1, i + 1);
+      let tx = samplePts[iNext * 3] - samplePts[iPrev * 3];
+      let ty = samplePts[iNext * 3 + 1] - samplePts[iPrev * 3 + 1];
+      let tz = samplePts[iNext * 3 + 2] - samplePts[iPrev * 3 + 2];
+      const tLen = Math.hypot(tx, ty, tz) || 1;
+      tx /= tLen;
+      ty /= tLen;
+      tz /= tLen;
+
+      // Orthonormal frame (N1, N2) perpendicular to tangent T
+      const upX = Math.abs(ty) > 0.9 ? 1 : 0;
+      const upY = Math.abs(ty) > 0.9 ? 0 : 1;
+      let n1x = ty * 0 - tz * upY;
+      let n1y = tz * upX - tx * 0;
+      let n1z = tx * upY - ty * upX;
+      const n1Len = Math.hypot(n1x, n1y, n1z) || 1;
+      n1x /= n1Len;
+      n1y /= n1Len;
+      n1z /= n1Len;
+
+      const n2x = ty * n1z - tz * n1y;
+      const n2y = tz * n1x - tx * n1z;
+      const n2z = tx * n1y - ty * n1x;
+
+      const t = i / (N - 1);
+      const tipTaper = i > N - 4 ? Math.sin(((N - 1 - i) / 3) * Math.PI * 0.5 + 0.35) : 1.0;
+      const w = hw * (0.1 + 0.9 * Math.pow(t, 0.7)) * Math.min(1, tipTaper);
+
+      const a0 = i * 2 * 3;
+      const a1 = (i * 2 + 1) * 3;
+      pos[a0] = px - n1x * w;
+      pos[a0 + 1] = py - n1y * w;
+      pos[a0 + 2] = pz - n1z * w;
+      pos[a1] = px + n1x * w;
+      pos[a1 + 1] = py + n1y * w;
+      pos[a1 + 2] = pz + n1z * w;
+
+      const b0 = (N * 2 + i * 2) * 3;
+      const b1 = (N * 2 + i * 2 + 1) * 3;
+      pos[b0] = px - n2x * w;
+      pos[b0 + 1] = py - n2y * w;
+      pos[b0 + 2] = pz - n2z * w;
+      pos[b1] = px + n2x * w;
+      pos[b1 + 1] = py + n2y * w;
+      pos[b1 + 2] = pz + n2z * w;
+    }
+
+    (ribbon.mesh.geometry.attributes.position as THREE.BufferAttribute).needsUpdate = true;
+  }
+
+  /**
+   * 4th Mode — Pro-Grade "Kozmik Akış" (NASA SVS / Galactic Wave & Hubble Cosmology Visualization):
+   * - Sub-view 1 ("wave"): Milky Way volumetric barred-spiral disc + pinpoint stardust + holographic vertical wave curtain (Z -> 0)
+   * - Sub-view 2 ("helix"): Dynamic close-up follow-cam tracking the 220 km/s Sun, 60° tilted Ecliptic frame, and 3D corkscrew planet ribbons
+   * - Sub-view 3 ("hubble"): Cosmological polar spacetime metric grid + 64 receding 3D spiral galaxies with radial Doppler redshift streaks
    */
   private buildCosmosJourney(): void {
     this.cosmosGroup = new THREE.Group();
     this.cosmosGroup.visible = false;
     this.scene.add(this.cosmosGroup);
 
-    // 1. Milky Way Spiral Galaxy Particle Disc (5,200 stars in 4 logarithmic arms + golden central bar/bulge)
-    const galCount = 5200;
-    const galPos = new Float32Array(galCount * 3);
-    const galCol = new Float32Array(galCount * 3);
-    const coreC = new THREE.Color('#fde68a');
-    const midAmber = new THREE.Color('#f59e0b');
-    const armCyan = new THREE.Color('#93c5fd');
-    const armRose = new THREE.Color('#f472b6');
+    this.cosmosWaveSystemGroup = new THREE.Group();
+    this.cosmosGroup.add(this.cosmosWaveSystemGroup);
 
     let seed = 9001;
     const rand = () => {
@@ -1271,197 +1421,402 @@ export class SolarSystemScene {
       return (seed - 1) / 2147483646;
     };
 
+    // 1A. Volumetric GLSL Barred-Spiral Milky Way Plane + Galactocentric Coordinate Grid (Z = 0)
+    this.cosmosMilkyWayMat = createMilkyWayDiscMaterial();
+    const mwPlane = new THREE.Mesh(new THREE.PlaneGeometry(76, 76), this.cosmosMilkyWayMat);
+    mwPlane.rotation.x = -Math.PI / 2;
+    this.cosmosWaveSystemGroup.add(mwPlane);
+
+    // 1B. Razor-Fine Pinpoint Micro-Stardust Streams (12,500 crisp stars — zero blurry dots!)
+    const galCount = 12500;
+    const galPos = new Float32Array(galCount * 3);
+    const galCol = new Float32Array(galCount * 3);
+    const coreC = new THREE.Color('#fef3c7');
+    const midAmber = new THREE.Color('#f59e0b');
+    const armBlue = new THREE.Color('#bae6fd');
+    const armSilver = new THREE.Color('#e2e8f0');
+
     for (let i = 0; i < galCount; i++) {
-      const isBulge = i < 1100;
-      const r = isBulge ? Math.pow(rand(), 1.6) * 7.5 : 4.2 + Math.pow(rand(), 0.85) * 32.5;
+      const isBulge = i < 1800;
+      const isConcentricStream = !isBulge && i < 5200; // Crisp concentric lanes like image.png
+      const r = isBulge
+        ? Math.pow(rand(), 1.8) * 6.2
+        : isConcentricStream
+          ? 5.5 + Math.floor(rand() * 11) * 2.45 + (rand() - 0.5) * 0.65
+          : 4.5 + Math.pow(rand(), 0.88) * 31.5;
+
       const armIdx = i % 4;
-      const spiralTwist = r * 0.24;
-      const armSpread = isBulge ? rand() * Math.PI * 2 : (rand() + rand() - 1) * (0.42 - r * 0.005);
+      const spiralTwist = Math.log(Math.max(r / 38, 0.05)) * 2.7;
+      const armSpread = isBulge
+        ? rand() * Math.PI * 2
+        : isConcentricStream
+          ? rand() * Math.PI * 2
+          : (rand() + rand() - 1) * 0.28;
       const angle = (armIdx * Math.PI) / 2 + spiralTwist + armSpread;
 
-      const thickness = isBulge ? (1 - r / 9) * 2.1 + 0.35 : 0.45 + (r / 38) * 0.55;
+      const thickness = isBulge ? (1 - r / 7.5) * 1.1 + 0.12 : 0.08 + (r / 38) * 0.22;
       const y = (rand() + rand() - 1) * thickness;
 
       galPos[i * 3] = Math.cos(angle) * r;
       galPos[i * 3 + 1] = y;
       galPos[i * 3 + 2] = Math.sin(angle) * r;
 
-      const t = Math.min(1, r / 35);
+      const t = Math.min(1, r / 34);
       const c = new THREE.Color();
       if (isBulge) {
-        c.lerpColors(coreC, midAmber, Math.min(1, r / 7.5));
-      } else if (i % 7 === 0) {
-        c.lerpColors(midAmber, armRose, t * 0.85);
+        c.lerpColors(coreC, midAmber, Math.min(1, r / 6.5));
+      } else if (isConcentricStream) {
+        c.lerpColors(coreC, armSilver, t * 0.85);
       } else {
-        c.lerpColors(coreC, armCyan, Math.pow(t, 0.72));
+        c.lerpColors(coreC, armBlue, Math.pow(t, 0.7));
       }
-      const bright = isBulge ? 0.95 : 0.55 + rand() * 0.45;
+      const bright = isBulge ? 0.85 : 0.45 + rand() * 0.5;
       galCol[i * 3] = c.r * bright;
       galCol[i * 3 + 1] = c.g * bright;
       galCol[i * 3 + 2] = c.b * bright;
     }
 
-    const softStarMap = createCoronaGlowTexture();
     const galGeo = new THREE.BufferGeometry();
     galGeo.setAttribute('position', new THREE.BufferAttribute(galPos, 3));
     galGeo.setAttribute('color', new THREE.BufferAttribute(galCol, 3));
     this.cosmosGalacticDisc = new THREE.Points(
       galGeo,
       new THREE.PointsMaterial({
-        size: 1.05,
-        map: softStarMap,
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.86,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    this.cosmosGroup.add(this.cosmosGalacticDisc);
-
-    // Galactic Center (Sagittarius A*) warm glowing core sprite
-    const coreGlow = new THREE.Sprite(
-      new THREE.SpriteMaterial({
+        size: 0.24,
+        sizeAttenuation: true,
         map: createCoronaGlowTexture(),
-        color: 0xfbbf24,
+        vertexColors: true,
         transparent: true,
         opacity: 0.9,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    coreGlow.scale.set(16, 8.5, 1);
-    this.cosmosGroup.add(coreGlow);
+    this.cosmosWaveSystemGroup.add(this.cosmosGalacticDisc);
 
-    // Subtle Galactic Plane reference ring at Sun's galactocentric radius (R = 21)
+    // Galactic Center (Sagittarius A*) refined core halo + label anchor
+    const sgrAnchor = new THREE.Group();
+    const coreGlow = new THREE.Sprite(
+      new THREE.SpriteMaterial({
+        map: createCoronaGlowTexture(),
+        color: 0xfde68a,
+        transparent: true,
+        opacity: 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    coreGlow.scale.set(10.5, 5.2, 1);
+    sgrAnchor.add(coreGlow);
+    this.cosmosWaveSystemGroup.add(sgrAnchor);
+
+    this.createLabel(
+      'cosmos-sgr',
+      'Samanyolu Merkezi · Sgr A*',
+      sgrAnchor,
+      1.8,
+      '#fde68a',
+      ['cosmos'],
+      ['wave']
+    );
+    this.createLabel(
+      'cosmos-local-group',
+      'Samanyolu · Yerel Gözlemci (z = 0)',
+      sgrAnchor,
+      2.2,
+      '#fde68a',
+      ['cosmos'],
+      ['hubble']
+    );
+
+    // 1C. Sun's Galactocentric Reference Circle (R = 21.0 => 26.000 IY, Z = 0 Midplane)
     const galOrbitPts: THREE.Vector3[] = [];
-    for (let i = 0; i < 128; i++) {
-      const a = (i / 128) * Math.PI * 2;
+    const fullWavePts: THREE.Vector3[] = [];
+    const fullPeriod = (Math.PI * 2) / 0.26;
+    const tmpWave = new THREE.Vector3();
+    for (let i = 0; i < 240; i++) {
+      const frac = i / 240;
+      const a = frac * Math.PI * 2;
       galOrbitPts.push(new THREE.Vector3(Math.cos(a) * 21, 0, Math.sin(a) * 21));
+      this.evalCosmosSunPos(frac * fullPeriod, tmpWave);
+      fullWavePts.push(tmpWave.clone());
     }
-    this.cosmosGroup.add(
+    this.cosmosWaveSystemGroup.add(
       new THREE.LineLoop(
         new THREE.BufferGeometry().setFromPoints(galOrbitPts),
-        new THREE.LineBasicMaterial({ color: 0xe8b85a, transparent: true, opacity: 0.16 })
+        new THREE.LineBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.28,
+          blending: THREE.AdditiveBlending,
+        })
+      )
+    );
+    // Faint 360° Full Wave Orbit Preview showing all 4 crests & troughs around the Milky Way
+    this.cosmosWaveSystemGroup.add(
+      new THREE.LineLoop(
+        new THREE.BufferGeometry().setFromPoints(fullWavePts),
+        new THREE.LineBasicMaterial({
+          color: 0xfbbf24,
+          transparent: true,
+          opacity: 0.16,
+          blending: THREE.AdditiveBlending,
+        })
       )
     );
 
-    // 2. Traveling Sun & 60°-Tilted Helical Vortex Planets (inspired by image.png "Watch the Sun Weave")
+    // 2A. Holographic Galactic Wave Curtain (connects Sun's wave trajectory vertically to Z = 0 Midplane!)
+    const curtainSegs = 160;
+    const curtainPos = new Float32Array(curtainSegs * 2 * 3);
+    const curtainCol = new Float32Array(curtainSegs * 2 * 3);
+    const curtainIdx: number[] = [];
+    for (let i = 0; i < curtainSegs - 1; i++) {
+      const a = i * 2;
+      const b = i * 2 + 1;
+      const c = (i + 1) * 2;
+      const d = (i + 1) * 2 + 1;
+      curtainIdx.push(a, b, c, b, d, c);
+    }
+    this.cosmosWaveCurtainGeo = new THREE.BufferGeometry();
+    this.cosmosWaveCurtainGeo.setAttribute('position', new THREE.BufferAttribute(curtainPos, 3));
+    this.cosmosWaveCurtainGeo.setAttribute('color', new THREE.BufferAttribute(curtainCol, 3));
+    this.cosmosWaveCurtainGeo.setIndex(curtainIdx);
+    const waveCurtainMesh = new THREE.Mesh(
+      this.cosmosWaveCurtainGeo,
+      new THREE.MeshBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.34,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    waveCurtainMesh.frustumCulled = false;
+    this.cosmosWaveSystemGroup.add(waveCurtainMesh);
+
+    // Crisp vertical altitude drop-ticks inside the wave curtain
+    const tickCount = 28;
+    this.cosmosAltitudeTicksGeo = new THREE.BufferGeometry();
+    this.cosmosAltitudeTicksGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(tickCount * 2 * 3), 3)
+    );
+    const altitudeTicks = new THREE.LineSegments(
+      this.cosmosAltitudeTicksGeo,
+      new THREE.LineBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.32,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    altitudeTicks.frustumCulled = false;
+    this.cosmosWaveSystemGroup.add(altitudeTicks);
+
+    // Live Galactic Midplane Projection Node (slides at Z = 0 directly below/above the Sun) + Laser Drop-Line
+    this.cosmosMidplaneNode = new THREE.Group();
+    const projRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.32, 0.48, 32),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.85,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    projRing.rotation.x = -Math.PI / 2;
+    const projDot = new THREE.Mesh(
+      new THREE.CircleGeometry(0.14, 20),
+      new THREE.MeshBasicMaterial({
+        color: 0xe0f2fe,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.95,
+      })
+    );
+    projDot.rotation.x = -Math.PI / 2;
+    this.cosmosMidplaneNode.add(projRing, projDot);
+    this.cosmosWaveSystemGroup.add(this.cosmosMidplaneNode);
+
+    this.createLabel(
+      'cosmos-midplane',
+      'Galaktik Düzlem · Z = 0',
+      this.cosmosMidplaneNode,
+      -0.45,
+      '#38bdf8',
+      ['cosmos'],
+      ['wave']
+    );
+
+    this.cosmosDropLaserGeo = new THREE.BufferGeometry();
+    this.cosmosDropLaserGeo.setAttribute(
+      'position',
+      new THREE.BufferAttribute(new Float32Array(6), 3)
+    );
+    const dropLaser = new THREE.Line(
+      this.cosmosDropLaserGeo,
+      new THREE.LineBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+      })
+    );
+    dropLaser.frustumCulled = false;
+    this.cosmosWaveSystemGroup.add(dropLaser);
+
+    // 2B. Traveling Sun + 60° Tilted Holographic Ecliptic Frame + 220 km/s Velocity Vector Arrow
     this.cosmosSunGroup = new THREE.Group();
-    const miniSun = new THREE.Mesh(new THREE.SphereGeometry(0.72, 32, 32), this.sunPlasmaMat);
+    const miniSun = new THREE.Mesh(new THREE.SphereGeometry(0.58, 32, 32), this.sunPlasmaMat);
     const miniSunGlow = new THREE.Sprite(
       new THREE.SpriteMaterial({
         map: createCoronaGlowTexture(),
         color: 0xfdba74,
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.92,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
       })
     );
-    miniSunGlow.scale.set(4.2, 4.2, 1);
+    miniSunGlow.scale.set(3.4, 3.4, 1);
     this.cosmosSunGroup.add(miniSun, miniSunGlow);
-    this.cosmosGroup.add(this.cosmosSunGroup);
+
+    // 60° Ecliptic Reference Plane & Forward Velocity Vector (oriented dynamically in updateCosmosJourney)
+    this.cosmosEclipticFrame = new THREE.Group();
+    const eclipticRing = new THREE.Mesh(
+      new THREE.RingGeometry(4.02, 4.12, 64),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.36,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    const eclipticFill = new THREE.Mesh(
+      new THREE.CircleGeometry(4.05, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x0ea5e9,
+        side: THREE.DoubleSide,
+        transparent: true,
+        opacity: 0.055,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    // Forward 220 km/s velocity vector shaft + arrowhead (aligned along local +Z of cosmosSunGroup)
+    const velShaft = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.032, 0.032, 2.2, 12),
+      new THREE.MeshBasicMaterial({
+        color: 0xfde047,
+        transparent: true,
+        opacity: 0.85,
+      })
+    );
+    velShaft.rotation.x = Math.PI / 2;
+    velShaft.position.z = 1.45;
+    const velHead = new THREE.Mesh(
+      new THREE.ConeGeometry(0.13, 0.38, 16),
+      new THREE.MeshBasicMaterial({ color: 0xfef08a })
+    );
+    velHead.rotation.x = Math.PI / 2;
+    velHead.position.z = 2.65;
+
+    // Tilt the ecliptic disc by 30° from perpendicular (i.e. 60° inclination to galactic forward vector +Z!)
+    const eclipticDiscHolder = new THREE.Group();
+    eclipticDiscHolder.add(eclipticRing, eclipticFill);
+    eclipticDiscHolder.rotation.x = THREE.MathUtils.degToRad(30);
+    this.cosmosEclipticFrame.add(eclipticDiscHolder, velShaft, velHead);
+    this.cosmosSunGroup.add(this.cosmosEclipticFrame);
+    this.cosmosWaveSystemGroup.add(this.cosmosSunGroup);
 
     this.createLabel(
       'cosmos-sun',
-      'Güneş · 220 km/s Galaktik Dalga',
+      'Güneş · 220 km/s',
       this.cosmosSunGroup,
-      1.35,
+      1.05,
       '#f59e0b',
-      ['cosmos']
+      ['cosmos'],
+      ['wave', 'helix']
     );
 
-    // Golden undulating Galactic Wave trail behind the Sun
-    const sunTrailSegments = 150;
-    const sunTrailPos = new Float32Array(sunTrailSegments * 3);
-    const sunTrailCol = new Float32Array(sunTrailSegments * 3);
-    const sunC = new THREE.Color('#fbbf24');
-    for (let i = 0; i < sunTrailSegments; i++) {
-      const fade = Math.pow(i / (sunTrailSegments - 1), 1.6);
-      sunTrailCol[i * 3] = sunC.r * fade;
-      sunTrailCol[i * 3 + 1] = sunC.g * fade;
-      sunTrailCol[i * 3 + 2] = sunC.b * fade;
-    }
-    const sunTrailGeo = new THREE.BufferGeometry();
-    sunTrailGeo.setAttribute('position', new THREE.BufferAttribute(sunTrailPos, 3));
-    sunTrailGeo.setAttribute('color', new THREE.BufferAttribute(sunTrailCol, 3));
-    this.cosmosSunTrail = new THREE.Line(
-      sunTrailGeo,
-      new THREE.LineBasicMaterial({
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.95,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
-    );
-    this.cosmosGroup.add(this.cosmosSunTrail);
+    // Thick Volumetric Golden Galactic Wave Ribbon behind the Sun
+    this.cosmosSunRibbon = this.createVolumetricRibbon(160, 0.12, '#fbbf24', 0.85);
+    this.cosmosWaveSystemGroup.add(this.cosmosSunRibbon.mesh);
 
-    // Helical vortex planets weaving around the traveling Sun
-    const helixSpecs: { key: BodyId; r: number; speed: number; size: number; phase: number }[] = [
-      { key: 'earth', r: 1.45, speed: 6.8, size: 0.24, phase: 0.4 },
-      { key: 'mars', r: 2.05, speed: 5.1, size: 0.19, phase: 2.1 },
-      { key: 'jupiter', r: 2.95, speed: 3.4, size: 0.38, phase: 3.8 },
-      { key: 'saturn', r: 3.85, speed: 2.3, size: 0.32, phase: 5.2 },
+    // 2C. 60°-Tilted Helical Corkscrew Planets with Textured Spheres & Volumetric 3D Ribbons
+    const helixSpecs: {
+      key: BodyId;
+      r: number;
+      speed: number;
+      size: number;
+      phase: number;
+      trailColor: string;
+      width: number;
+    }[] = [
+      { key: 'earth', r: 1.35, speed: 6.4, size: 0.21, phase: 0.4, trailColor: '#38bdf8', width: 0.042 },
+      { key: 'mars', r: 1.98, speed: 4.8, size: 0.17, phase: 2.1, trailColor: '#fb7185', width: 0.038 },
+      { key: 'jupiter', r: 2.88, speed: 3.2, size: 0.34, phase: 3.8, trailColor: '#fbbf24', width: 0.054 },
+      { key: 'saturn', r: 3.85, speed: 2.2, size: 0.29, phase: 5.2, trailColor: '#fde68a', width: 0.048 },
     ];
 
     helixSpecs.forEach((spec) => {
       const p = PLANET_DATA[spec.key];
+      const tex =
+        spec.key === 'earth'
+          ? createEarthFallbackTexture()
+          : createDetailedPlanetTexture(spec.key);
       const mesh = new THREE.Mesh(
-        new THREE.SphereGeometry(spec.size, 20, 20),
-        new THREE.MeshBasicMaterial({ color: p.color })
+        new THREE.SphereGeometry(spec.size, 24, 24),
+        new THREE.MeshBasicMaterial({ map: tex })
       );
-      if (spec.key === 'saturn') {
-        const ring = new THREE.Mesh(
-          new THREE.RingGeometry(spec.size * 1.4, spec.size * 2.3, 32),
-          new THREE.MeshBasicMaterial({
-            color: 0xfde68a,
-            side: THREE.DoubleSide,
-            transparent: true,
-            opacity: 0.75,
-          })
-        );
-        ring.rotation.x = Math.PI / 2.4;
-        mesh.add(ring);
-      }
-      this.cosmosGroup.add(mesh);
-
-      const segs = 120;
-      const tPos = new Float32Array(segs * 3);
-      const tCol = new Float32Array(segs * 3);
-      const pc = new THREE.Color(p.color);
-      for (let i = 0; i < segs; i++) {
-        const f = Math.pow(i / (segs - 1), 1.5);
-        tCol[i * 3] = pc.r * f;
-        tCol[i * 3 + 1] = pc.g * f;
-        tCol[i * 3 + 2] = pc.b * f;
-      }
-      const tGeo = new THREE.BufferGeometry();
-      tGeo.setAttribute('position', new THREE.BufferAttribute(tPos, 3));
-      tGeo.setAttribute('color', new THREE.BufferAttribute(tCol, 3));
-      const trailLine = new THREE.Line(
-        tGeo,
-        new THREE.LineBasicMaterial({
-          vertexColors: true,
+      // Crisp planetary glow halo so small planets stand out clearly
+      const halo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: createCoronaGlowTexture(),
+          color: new THREE.Color(spec.trailColor),
           transparent: true,
-          opacity: 0.85,
+          opacity: 0.5,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
-      this.cosmosGroup.add(trailLine);
+      halo.scale.setScalar(spec.size * 3.5);
+      mesh.add(halo);
 
-      if (spec.key === 'earth' || spec.key === 'jupiter') {
-        this.createLabel(
-          `cosmos-${spec.key}`,
-          `${p.name.split(' ')[0]} · Helis`,
-          mesh,
-          0.55,
-          p.color,
-          ['cosmos']
+      if (spec.key === 'saturn') {
+        const ring = new THREE.Mesh(
+          new THREE.RingGeometry(spec.size * 1.4, spec.size * 2.35, 36),
+          new THREE.MeshBasicMaterial({
+            map: createSaturnRingTexture(),
+            side: THREE.DoubleSide,
+            transparent: true,
+            opacity: 0.88,
+          })
         );
+        ring.rotation.x = Math.PI / 2.3;
+        mesh.add(ring);
       }
+      this.cosmosWaveSystemGroup.add(mesh);
+
+      const ribbon = this.createVolumetricRibbon(140, spec.width, spec.trailColor, 0.78);
+      this.cosmosWaveSystemGroup.add(ribbon.mesh);
+
+      // Clean non-overlapping planet labels in close-up "60° Burgu" sub-view
+      this.createLabel(
+        `cosmos-${spec.key}`,
+        `${p.name.split(' ')[0]} · 60° Helis`,
+        mesh,
+        spec.size + 0.35,
+        spec.trailColor,
+        ['cosmos'],
+        ['helix']
+      );
 
       this.cosmosPlanetHelices.push({
         key: spec.key,
@@ -1469,78 +1824,147 @@ export class SolarSystemScene {
         orbitRadius: spec.r,
         angularSpeed: spec.speed,
         phase: spec.phase,
-        trailLine,
+        ribbon,
       });
     });
 
-    // 3. Expanding Universe — Hubble Flow Receding Galaxies with Cosmological Redshift (v = H₀ · d)
-    const hubbleCount = 340;
-    this.cosmosHubbleBaseDirs = new Float32Array(hubbleCount * 3);
-    this.cosmosHubbleRadii = new Float32Array(hubbleCount);
-    const hPos = new Float32Array(hubbleCount * 3);
-    const hCol = new Float32Array(hubbleCount * 3);
+    // 3. Dedicated Hubble Expanding Universe Layer (Polar Spacetime Metric Grid + 64 3D Spiral Galaxies + Doppler Streaks)
+    this.cosmosHubbleGroup = new THREE.Group();
+    this.cosmosGroup.add(this.cosmosHubbleGroup);
 
-    for (let i = 0; i < hubbleCount; i++) {
-      const u = rand() * 2 - 1;
-      const theta = rand() * Math.PI * 2;
-      const sinPhi = Math.sqrt(Math.max(0, 1 - u * u));
-      this.cosmosHubbleBaseDirs[i * 3] = sinPhi * Math.cos(theta);
-      this.cosmosHubbleBaseDirs[i * 3 + 1] = u * 0.72; // slight wide-field framing
-      this.cosmosHubbleBaseDirs[i * 3 + 2] = sinPhi * Math.sin(theta);
-      this.cosmosHubbleRadii[i] = rand();
+    // 3A. Polar Spacetime Coordinate Spokes (16 radial rays from Local Observer)
+    const spokePts: THREE.Vector3[] = [];
+    for (let i = 0; i < 16; i++) {
+      const a = (i / 16) * Math.PI * 2;
+      spokePts.push(
+        new THREE.Vector3(Math.cos(a) * 11, -0.3, Math.sin(a) * 11),
+        new THREE.Vector3(Math.cos(a) * 118, -0.3, Math.sin(a) * 118)
+      );
     }
-
-    const hGeo = new THREE.BufferGeometry();
-    hGeo.setAttribute('position', new THREE.BufferAttribute(hPos, 3));
-    hGeo.setAttribute('color', new THREE.BufferAttribute(hCol, 3));
-    this.cosmosHubblePoints = new THREE.Points(
-      hGeo,
-      new THREE.PointsMaterial({
-        size: 3.8,
-        map: createCoronaGlowTexture(),
-        vertexColors: true,
-        transparent: true,
-        opacity: 0.96,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      })
+    this.cosmosHubbleGroup.add(
+      new THREE.LineSegments(
+        new THREE.BufferGeometry().setFromPoints(spokePts),
+        new THREE.LineBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.16,
+          blending: THREE.AdditiveBlending,
+        })
+      )
     );
-    this.cosmosGroup.add(this.cosmosHubblePoints);
 
-    // Expanding Metric Space Grid Rings (visualizing space itself stretching outward!)
+    // 3B. Reference Redshift Horizon Rings (z = 0.3 Near, z = 0.8 Mid, z = 1.6 Cosmic Redshift Horizon)
+    const horizonSpecs = [
+      { r: 40, color: 0x38bdf8, opacity: 0.32, labelId: 'cosmos-z-near', label: 'Yakın Uzay · z ≈ 0.3', hex: '#38bdf8', ang: 0.42 },
+      { r: 74, color: 0xfbbf24, opacity: 0.34, labelId: 'cosmos-z-mid', label: 'Orta Mesafe · z ≈ 0.8 (~155.000 km/s)', hex: '#fbbf24', ang: 2.52 },
+      { r: 108, color: 0xf43f5e, opacity: 0.38, labelId: 'cosmos-z-far', label: 'Kozmik Ufuk · z > 1.5 (Kızıla Kayma)', hex: '#f43f5e', ang: 1.85 },
+    ];
+    horizonSpecs.forEach((hz) => {
+      const pts: THREE.Vector3[] = [];
+      for (let i = 0; i < 128; i++) {
+        const a = (i / 128) * Math.PI * 2;
+        pts.push(new THREE.Vector3(Math.cos(a) * hz.r, -0.3, Math.sin(a) * hz.r));
+      }
+      this.cosmosHubbleGroup.add(
+        new THREE.LineLoop(
+          new THREE.BufferGeometry().setFromPoints(pts),
+          new THREE.LineBasicMaterial({
+            color: hz.color,
+            transparent: true,
+            opacity: hz.opacity,
+            blending: THREE.AdditiveBlending,
+          })
+        )
+      );
+      const anchor = new THREE.Object3D();
+      anchor.position.set(Math.cos(hz.ang) * hz.r, 0, Math.sin(hz.ang) * hz.r);
+      this.cosmosHubbleGroup.add(anchor);
+      this.createLabel(hz.labelId, hz.label, anchor, 1.5, hz.hex, ['cosmos'], ['hubble']);
+    });
+
+    // 3C. Animated Stretching Spacetime Metric Wave Rings (razor-sharp expanding laser circles)
     for (let i = 0; i < 4; i++) {
       const ring = new THREE.Mesh(
-        new THREE.RingGeometry(0.988, 1.0, 96),
+        new THREE.RingGeometry(0.995, 1.0, 128),
         new THREE.MeshBasicMaterial({
           color: 0x38bdf8,
           side: THREE.DoubleSide,
           transparent: true,
-          opacity: 0.24,
+          opacity: 0.2,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         })
       );
       ring.rotation.x = -Math.PI / 2;
-      ring.position.y = -0.2;
-      this.cosmosGroup.add(ring);
+      ring.position.y = -0.3;
+      this.cosmosHubbleGroup.add(ring);
       this.cosmosMetricRings.push(ring);
     }
 
+    // 3D. 64 Photorealistic Miniature 3D Spiral Galaxies + Radial Doppler Velocity Streaks
+    const hubbleGalCount = 64;
+    const galSpriteTex = createSpiralGalaxySpriteTexture(true);
+    const streakPositions = new Float32Array(hubbleGalCount * 2 * 3);
+    const streakColors = new Float32Array(hubbleGalCount * 2 * 3);
+
+    for (let i = 0; i < hubbleGalCount; i++) {
+      const u = (rand() - 0.5) * 0.85; // Wide cosmic slab framing
+      const theta = (i / hubbleGalCount) * Math.PI * 2 + (rand() - 0.5) * 0.25;
+      const cosEl = Math.sqrt(Math.max(0.1, 1 - u * u));
+      const dir = new THREE.Vector3(cosEl * Math.cos(theta), u * 0.52, cosEl * Math.sin(theta)).normalize();
+
+      const spMat = new THREE.SpriteMaterial({
+        map: galSpriteTex,
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.95,
+        rotation: rand() * Math.PI,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const sprite = new THREE.Sprite(spMat);
+      this.cosmosHubbleGroup.add(sprite);
+
+      this.cosmosHubbleGalaxies.push({
+        sprite,
+        dir,
+        baseProgress: i / hubbleGalCount + rand() * 0.02,
+        baseScale: 4.8 + rand() * 3.4,
+      });
+    }
+
+    this.cosmosHubbleStreaksGeo = new THREE.BufferGeometry();
+    this.cosmosHubbleStreaksGeo.setAttribute('position', new THREE.BufferAttribute(streakPositions, 3));
+    this.cosmosHubbleStreaksGeo.setAttribute('color', new THREE.BufferAttribute(streakColors, 3));
+    const streaks = new THREE.LineSegments(
+      this.cosmosHubbleStreaksGeo,
+      new THREE.LineBasicMaterial({
+        vertexColors: true,
+        transparent: true,
+        opacity: 0.82,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      })
+    );
+    streaks.frustumCulled = false;
+    this.cosmosHubbleGroup.add(streaks);
+
+    this.evalCosmosSunPos(this.cosmosTime, this.cosmosPrevSunWorld);
     this.updateCosmosJourney(0);
   }
 
   /**
-   * Computes Sun's 3D Galactic Wave position (galactocentric orbit + vertical z-oscillation)
+   * Computes Sun's 3D Galactic Wave position (galactocentric orbit R=21 + 4 sinusoidal vertical oscillations per orbit)
    */
   private evalCosmosSunPos(t: number, out: THREE.Vector3): THREE.Vector3 {
     const galR = 21.0;
     const galOmega = 0.26;
-    const waveFreq = 3.4; // Bobs up & down through Milky Way plane ~3.4 times per galactic arc
-    const waveAmp = 3.1;
+    const waveFreq = 4.0; // Exact 4 crests per 360° orbit so the full wave guide closes seamlessly
+    const waveAmp = 3.35; // Exaggerated ±100 ly vertical excursion for clear scientific visualization
     const theta = t * galOmega;
     out.set(
       Math.cos(theta) * galR,
-      Math.sin(t * galOmega * waveFreq) * waveAmp,
+      Math.sin(theta * waveFreq) * waveAmp,
       Math.sin(theta) * galR
     );
     return out;
@@ -1554,18 +1978,17 @@ export class SolarSystemScene {
     const sunP = new THREE.Vector3();
     const sunNext = new THREE.Vector3();
     this.evalCosmosSunPos(t, sunP);
-    this.evalCosmosSunPos(t + 0.02, sunNext);
+    this.evalCosmosSunPos(t + 0.015, sunNext);
 
-    // Local Frenet frame tilted ~60° to galactic forward velocity (true ecliptic-galactic tilt!)
+    // Local Frenet frame tilted 60° to galactic forward velocity (true 60.2° ecliptic-galactic tilt!)
     const forward = sunNext.sub(sunP).normalize();
     const worldUp = new THREE.Vector3(0, 1, 0);
     const right = new THREE.Vector3().crossVectors(forward, worldUp).normalize();
     const normalUp = new THREE.Vector3().crossVectors(right, forward).normalize();
-    // Tilt ecliptic plane by 60° relative to galactic trajectory
     const tiltedUp = normalUp
       .clone()
-      .multiplyScalar(Math.cos(1.047))
-      .addScaledVector(forward, Math.sin(1.047))
+      .multiplyScalar(Math.cos(1.0472))
+      .addScaledVector(forward, Math.sin(1.0472))
       .normalize();
 
     const ang = t * helix.angularSpeed + helix.phase;
@@ -1579,84 +2002,211 @@ export class SolarSystemScene {
   private updateCosmosJourney(dt: number): void {
     this.cosmosTime += dt;
     const tNow = this.cosmosTime;
+    const cosmosView = store.get().cosmosView;
+    const isHubble = cosmosView === 'hubble';
 
-    // Slowly rotate Milky Way spiral disc
-    this.cosmosGalacticDisc.rotation.y = tNow * 0.045;
+    // Smoothly transition Milky Way scale (1.0 in Galactic Wave/Helix, 0.34 in Cosmological Hubble view)
+    const targetScale = isHubble ? 0.34 : 1.0;
+    const curScale = THREE.MathUtils.lerp(this.cosmosWaveSystemGroup.scale.x, targetScale, dt > 0 ? Math.min(1, dt * 6 + 0.08) : 1);
+    this.cosmosWaveSystemGroup.scale.setScalar(curScale);
+    this.cosmosHubbleGroup.visible = isHubble;
 
-    // Update Sun position & undulating wave trail
+    // Update GLSL Milky Way plane & pinpoint micro-stardust rotation
+    if (this.cosmosMilkyWayMat) this.cosmosMilkyWayMat.uniforms.uTime.value = tNow;
+    this.cosmosGalacticDisc.rotation.y = -tNow * 0.032;
+
+    // Update Sun position, Frenet orientation (for 60° ecliptic ring & 220 km/s velocity arrow), and midplane laser
     const sunP = new THREE.Vector3();
+    const sunNext = new THREE.Vector3();
     this.evalCosmosSunPos(tNow, sunP);
+    this.evalCosmosSunPos(tNow + 0.02, sunNext);
     this.cosmosSunGroup.position.copy(sunP);
+    this.cosmosSunGroup.lookAt(sunNext);
+    this.cosmosEclipticFrame.visible = !isHubble;
 
-    const sunAttr = this.cosmosSunTrail.geometry.attributes.position as THREE.BufferAttribute;
-    const sunCount = sunAttr.count;
-    const trailWindow = 4.6;
+    // Update Midplane Z=0 projection ring & vertical drop laser
+    this.cosmosMidplaneNode.position.set(sunP.x, 0.02, sunP.z);
+    this.cosmosMidplaneNode.visible = !isHubble;
+    const dropArr = (this.cosmosDropLaserGeo.attributes.position as THREE.BufferAttribute).array as Float32Array;
+    dropArr[0] = sunP.x;
+    dropArr[1] = 0.02;
+    dropArr[2] = sunP.z;
+    dropArr[3] = sunP.x;
+    dropArr[4] = sunP.y;
+    dropArr[5] = sunP.z;
+    this.cosmosDropLaserGeo.attributes.position.needsUpdate = true;
+
+    // Update Volumetric Sun Wave Ribbon & Holographic Vertical Wave Curtain (spanning 1.5+ wave cycles!)
+    const sunSegs = this.cosmosSunRibbon.segments;
+    const trailWindow = 8.4;
     const sampleVec = new THREE.Vector3();
-    for (let i = 0; i < sunCount; i++) {
-      const ts = tNow - (1 - i / (sunCount - 1)) * trailWindow;
+    const curtainPos = (this.cosmosWaveCurtainGeo.attributes.position as THREE.BufferAttribute).array as Float32Array;
+    const curtainCol = (this.cosmosWaveCurtainGeo.attributes.color as THREE.BufferAttribute).array as Float32Array;
+    const northCol = new THREE.Color('#fbbf24'); // Golden-amber above Galactic Plane (+Z)
+    const southCol = new THREE.Color('#38bdf8'); // Cyan-blue below Galactic Plane (-Z)
+
+    for (let i = 0; i < sunSegs; i++) {
+      const frac = i / (sunSegs - 1);
+      const ts = tNow - (1 - frac) * trailWindow;
       this.evalCosmosSunPos(ts, sampleVec);
-      sunAttr.setXYZ(i, sampleVec.x, sampleVec.y, sampleVec.z);
-    }
-    sunAttr.needsUpdate = true;
 
-    // Update Helical Vortex Planets & corkscrew trails
+      this.cosmosSunSampleBuf[i * 3] = sampleVec.x;
+      this.cosmosSunSampleBuf[i * 3 + 1] = sampleVec.y;
+      this.cosmosSunSampleBuf[i * 3 + 2] = sampleVec.z;
+
+      // Curtain bottom vertex on Z=0 Midplane, top vertex on Sun's wave
+      const c0 = i * 2 * 3;
+      const c1 = (i * 2 + 1) * 3;
+      curtainPos[c0] = sampleVec.x;
+      curtainPos[c0 + 1] = 0;
+      curtainPos[c0 + 2] = sampleVec.z;
+      curtainPos[c1] = sampleVec.x;
+      curtainPos[c1 + 1] = sampleVec.y;
+      curtainPos[c1 + 2] = sampleVec.z;
+
+      const fade = Math.pow(frac, 1.35);
+      const tint = sampleVec.y >= 0 ? northCol : southCol;
+      curtainCol[c0] = tint.r * fade * 0.25;
+      curtainCol[c0 + 1] = tint.g * fade * 0.25;
+      curtainCol[c0 + 2] = tint.b * fade * 0.25;
+      curtainCol[c1] = tint.r * fade * 0.95;
+      curtainCol[c1 + 1] = tint.g * fade * 0.95;
+      curtainCol[c1 + 2] = tint.b * fade * 0.95;
+    }
+    this.updateVolumetricRibbon(this.cosmosSunRibbon, this.cosmosSunSampleBuf);
+    this.cosmosWaveCurtainGeo.attributes.position.needsUpdate = true;
+    this.cosmosWaveCurtainGeo.attributes.color.needsUpdate = true;
+
+    // Update 28 vertical altitude drop-ticks inside the wave curtain
+    const tickArr = (this.cosmosAltitudeTicksGeo.attributes.position as THREE.BufferAttribute).array as Float32Array;
+    const tickCount = 28;
+    for (let k = 0; k < tickCount; k++) {
+      const frac = (k + 1) / (tickCount + 1);
+      const ts = tNow - (1 - frac) * trailWindow;
+      this.evalCosmosSunPos(ts, sampleVec);
+      const idx = k * 6;
+      tickArr[idx] = sampleVec.x;
+      tickArr[idx + 1] = 0;
+      tickArr[idx + 2] = sampleVec.z;
+      tickArr[idx + 3] = sampleVec.x;
+      tickArr[idx + 4] = sampleVec.y;
+      tickArr[idx + 5] = sampleVec.z;
+    }
+    this.cosmosAltitudeTicksGeo.attributes.position.needsUpdate = true;
+
+    // Update 60° Helical Corkscrew Planets & Volumetric 3D Ribbons
+    const pSegs = 140;
+    const pSpan = 3.2;
     this.cosmosPlanetHelices.forEach((helix) => {
-      this.evalCosmosHelixPos(tNow, helix, sampleVec);
-      helix.mesh.position.copy(sampleVec);
-
-      const pAttr = helix.trailLine.geometry.attributes.position as THREE.BufferAttribute;
-      const pCount = pAttr.count;
-      const pSpan = 2.6;
-      for (let i = 0; i < pCount; i++) {
-        const ts = tNow - (1 - i / (pCount - 1)) * pSpan;
+      for (let i = 0; i < pSegs; i++) {
+        const ts = tNow - (1 - i / (pSegs - 1)) * pSpan;
         this.evalCosmosHelixPos(ts, helix, sampleVec);
-        pAttr.setXYZ(i, sampleVec.x, sampleVec.y, sampleVec.z);
+        this.cosmosPlanetSampleBuf[i * 3] = sampleVec.x;
+        this.cosmosPlanetSampleBuf[i * 3 + 1] = sampleVec.y;
+        this.cosmosPlanetSampleBuf[i * 3 + 2] = sampleVec.z;
       }
-      pAttr.needsUpdate = true;
+      helix.mesh.position.set(
+        this.cosmosPlanetSampleBuf[(pSegs - 1) * 3],
+        this.cosmosPlanetSampleBuf[(pSegs - 1) * 3 + 1],
+        this.cosmosPlanetSampleBuf[(pSegs - 1) * 3 + 2]
+      );
+      this.updateVolumetricRibbon(helix.ribbon, this.cosmosPlanetSampleBuf);
     });
 
-    // Update Hubble Expanding Universe Galaxies: radial acceleration + cosmological redshift!
-    const hPosAttr = this.cosmosHubblePoints.geometry.attributes.position as THREE.BufferAttribute;
-    const hColAttr = this.cosmosHubblePoints.geometry.attributes.color as THREE.BufferAttribute;
-    const hCount = this.cosmosHubbleRadii.length;
-    const nearBlue = new THREE.Color('#bae6fd');
-    const midGold = new THREE.Color('#fbbf24');
-    const farRedshift = new THREE.Color('#f43f5e');
-    const tmpC = new THREE.Color();
-
-    for (let i = 0; i < hCount; i++) {
-      // Advance normalized radius [0..1] exponentially to depict accelerating Hubble expansion (v = H₀·d)
-      let prog = (this.cosmosHubbleRadii[i] + tNow * 0.065) % 1;
-      if (prog < 0) prog += 1;
-      const r = 38 + Math.pow(prog, 1.5) * 115; // Accelerates outward from R=38 to R=153
-
-      const dx = this.cosmosHubbleBaseDirs[i * 3];
-      const dy = this.cosmosHubbleBaseDirs[i * 3 + 1];
-      const dz = this.cosmosHubbleBaseDirs[i * 3 + 2];
-      hPosAttr.setXYZ(i, dx * r, dy * r, dz * r);
-
-      // Cosmological Redshift: blue-white nearby -> warm amber -> deep crimson z-redshift at horizon
-      if (prog < 0.42) {
-        tmpC.lerpColors(nearBlue, midGold, prog / 0.42);
+    // Lockstep camera tracking in 'helix' close-up view (moves camera smoothly with the 220 km/s Sun!)
+    const sunWorldNow = sunP.clone().multiplyScalar(curScale);
+    if (cosmosView === 'helix' && dt > 0) {
+      const deltaSun = sunWorldNow.clone().sub(this.cosmosPrevSunWorld);
+      if (this.desiredCamPos) {
+        this.desiredCamPos.add(deltaSun);
+        this.desiredTarget.add(deltaSun);
       } else {
-        tmpC.lerpColors(midGold, farRedshift, (prog - 0.42) / 0.58);
+        this.camera.position.add(deltaSun);
+        this.controls.target.add(deltaSun);
       }
-      const fade = Math.sin(prog * Math.PI); // Smoothly appear & fade at cosmic horizon
-      hColAttr.setXYZ(i, tmpC.r * fade * 1.2, tmpC.g * fade * 1.2, tmpC.b * fade * 1.2);
     }
-    hPosAttr.needsUpdate = true;
-    hColAttr.needsUpdate = true;
+    this.cosmosPrevSunWorld.copy(sunWorldNow);
 
-    // Expanding spacetime metric rings
-    this.cosmosMetricRings.forEach((ring, idx) => {
-      const p = ((tNow * 0.14 + idx / this.cosmosMetricRings.length) % 1 + 1) % 1;
-      const scale = 36 + p * 96;
-      ring.scale.set(scale, scale, 1);
-      const mat = ring.material as THREE.MeshBasicMaterial;
-      // Shift ring tint from cyan toward redshift amber-rose as metric space stretches
-      mat.color.setHSL(0.56 - p * 0.54, 0.88, 0.58);
-      mat.opacity = Math.sin(p * Math.PI) * 0.24;
-    });
+    // Update Hubble Expanding Universe: 64 3D Spiral Galaxies + Radial Doppler Velocity Streaks (v = H₀·d)
+    if (isHubble) {
+      const nearBlue = new THREE.Color('#bae6fd');
+      const midGold = new THREE.Color('#fbbf24');
+      const farCrimson = new THREE.Color('#f43f5e');
+      const tmpC = new THREE.Color();
+      const sPos = (this.cosmosHubbleStreaksGeo.attributes.position as THREE.BufferAttribute).array as Float32Array;
+      const sCol = (this.cosmosHubbleStreaksGeo.attributes.color as THREE.BufferAttribute).array as Float32Array;
+
+      for (let i = 0; i < this.cosmosHubbleGalaxies.length; i++) {
+        const item = this.cosmosHubbleGalaxies[i];
+        let prog = (item.baseProgress + tNow * 0.048) % 1;
+        if (prog < 0) prog += 1;
+
+        // Exponential Hubble radial expansion: R = 18 .. 122
+        const r = 18 + Math.pow(prog, 1.48) * 104;
+        const tailLen = 2.2 + Math.pow(prog, 1.5) * 13.5; // Velocity vector grows with distance (v = H₀·d)!
+        const rTail = Math.max(12, r - tailLen);
+
+        item.sprite.position.copy(item.dir).multiplyScalar(r);
+        if (prog < 0.44) {
+          tmpC.lerpColors(nearBlue, midGold, prog / 0.44);
+        } else {
+          tmpC.lerpColors(midGold, farCrimson, (prog - 0.44) / 0.56);
+        }
+
+        const fade = Math.sin(prog * Math.PI);
+        const mat = item.sprite.material as THREE.SpriteMaterial;
+        mat.color.copy(tmpC);
+        mat.opacity = fade * 0.95;
+        const sc = item.baseScale * (0.75 + prog * 0.55);
+        item.sprite.scale.set(sc, sc, 1);
+
+        const idx = i * 6;
+        sPos[idx] = item.dir.x * rTail;
+        sPos[idx + 1] = item.dir.y * rTail;
+        sPos[idx + 2] = item.dir.z * rTail;
+        sPos[idx + 3] = item.dir.x * r;
+        sPos[idx + 4] = item.dir.y * r;
+        sPos[idx + 5] = item.dir.z * r;
+
+        sCol[idx] = 0;
+        sCol[idx + 1] = 0;
+        sCol[idx + 2] = 0;
+        sCol[idx + 3] = tmpC.r * fade * 0.9;
+        sCol[idx + 4] = tmpC.g * fade * 0.9;
+        sCol[idx + 5] = tmpC.b * fade * 0.9;
+      }
+      this.cosmosHubbleStreaksGeo.attributes.position.needsUpdate = true;
+      this.cosmosHubbleStreaksGeo.attributes.color.needsUpdate = true;
+
+      this.cosmosMetricRings.forEach((ring, idx) => {
+        const p = ((tNow * 0.11 + idx / this.cosmosMetricRings.length) % 1 + 1) % 1;
+        const scale = 18 + p * 102;
+        ring.scale.set(scale, scale, 1);
+        const mat = ring.material as THREE.MeshBasicMaterial;
+        mat.color.setHSL(0.56 - p * 0.54, 0.9, 0.58);
+        mat.opacity = Math.sin(p * Math.PI) * 0.28;
+      });
+    }
+
+    // Live Galactic Elevation Telemetry DOM readout (~15 Hz, zero store churn)
+    this.cosmosDomTick += dt;
+    if (this.cosmosDomTick > 0.06 || dt === 0) {
+      this.cosmosDomTick = 0;
+      const zLy = Math.round((sunP.y / 3.35) * 100);
+      const zEl = document.getElementById('ui-cosmos-z-val');
+      const barEl = document.getElementById('ui-cosmos-z-bar');
+      if (zEl) {
+        const sign = zLy > 0 ? '+' : '';
+        const hemi = zLy >= 0 ? 'Kuzey' : 'Güney';
+        zEl.textContent = `${sign}${zLy} IY · ${hemi}`;
+        zEl.style.color = zLy >= 0 ? '#fde68a' : '#7dd3fc';
+      }
+      if (barEl) {
+        const pct = 50 + (zLy / 100) * 46;
+        barEl.style.left = `${Math.max(4, Math.min(96, pct))}%`;
+        barEl.style.background = zLy >= 0 ? '#fbbf24' : '#38bdf8';
+      }
+    }
   }
 
   private loadSatelliteTextures(): void {
@@ -1770,7 +2320,8 @@ export class SolarSystemScene {
     target: THREE.Object3D,
     yOffset: number,
     dotColor: string,
-    visibleIn: SimMode[]
+    visibleIn: SimMode[],
+    cosmosViews?: CosmosSubView[]
   ): void {
     const div = document.createElement('div');
     div.className = 'planet-label';
@@ -1785,8 +2336,16 @@ export class SolarSystemScene {
     `;
     div.onclick = (e) => {
       e.stopPropagation();
-      const bodyId = id.replace('cmp-', '') as BodyId;
       const mode = store.get().mode;
+      if (id.startsWith('cosmos-')) {
+        if (id === 'cosmos-sun') {
+          store.set({ cosmosView: store.get().cosmosView === 'helix' ? 'wave' : 'helix' });
+        } else if (id === 'cosmos-sgr' || id === 'cosmos-local-group') {
+          store.set({ cosmosView: 'wave' });
+        }
+        return;
+      }
+      const bodyId = id.replace('cmp-', '') as BodyId;
       if (mode === 'solar') {
         const preset: CameraPreset =
           bodyId === 'sun' ? 'sun' : bodyId === 'earth' ? 'earth' : 'body';
@@ -1797,12 +2356,15 @@ export class SolarSystemScene {
       }
     };
     this.labelsContainer.appendChild(div);
-    this.labels.set(id, { element: div, target, yOffset, visibleIn });
+    this.labels.set(id, { element: div, target, yOffset, visibleIn, cosmosViews });
   }
 
   private onStateChange(state: AppState, changed: Set<keyof AppState>): void {
     if (changed.has('mode')) {
       this.applyMode(state.mode, false);
+    } else if (changed.has('cosmosView') && state.mode === 'cosmos') {
+      this.updateCosmosJourney(0);
+      this.applyCosmosCamera(state.cosmosView, false);
     }
     if (changed.has('planetScale')) {
       this.earthTiltGroup.scale.setScalar(state.planetScale);
@@ -1814,7 +2376,8 @@ export class SolarSystemScene {
     }
     if (changed.has('showConstellations')) {
       if (this.constellationsGroup) {
-        this.constellationsGroup.visible = state.showConstellations;
+        this.constellationsGroup.visible =
+          state.showConstellations && state.mode !== 'cosmos' && state.mode !== 'comparison';
       }
     }
     if (changed.has('showClouds')) {
@@ -1850,6 +2413,48 @@ export class SolarSystemScene {
     }
   }
 
+  private applyCosmosCamera(cosmosView: CosmosSubView, instant: boolean): void {
+    const isPortrait = window.innerWidth / window.innerHeight < 0.85;
+    const dur = instant ? 0.01 : 1.05;
+    const sunP = new THREE.Vector3();
+    const sunNext = new THREE.Vector3();
+    this.evalCosmosSunPos(this.cosmosTime, sunP);
+    this.evalCosmosSunPos(this.cosmosTime + 0.02, sunNext);
+    this.cosmosPrevSunWorld.copy(sunP).multiplyScalar(cosmosView === 'hubble' ? 0.34 : 1.0);
+
+    if (cosmosView === 'hubble') {
+      this.startCameraFlight(
+        isPortrait ? new THREE.Vector3(0, 102, 168) : new THREE.Vector3(0, 72, 128),
+        new THREE.Vector3(0, -1.5, 0),
+        dur
+      );
+      return;
+    }
+
+    if (cosmosView === 'helix') {
+      const forward = sunNext.clone().sub(sunP).normalize();
+      const right = new THREE.Vector3().crossVectors(forward, new THREE.Vector3(0, 1, 0)).normalize();
+      const camPos = sunP
+        .clone()
+        .addScaledVector(right, isPortrait ? 12.2 : 8.8)
+        .add(new THREE.Vector3(0, isPortrait ? 5.6 : 4.0, 0))
+        .addScaledVector(forward, isPortrait ? -7.0 : -5.0);
+      const target = sunP.clone().addScaledVector(forward, -0.4);
+      this.startCameraFlight(camPos, target, dur);
+      return;
+    }
+
+    // Default 'wave' view: Milky Way core on the LEFT (clear of top-right HUD), sinusoidal wave curtain & Sun on CENTER-RIGHT!
+    const theta = this.cosmosTime * 0.26;
+    const camAng = theta + (isPortrait ? 0.95 : 1.15);
+    const camR = isPortrait ? 45 : 36.5;
+    const camY = isPortrait ? 20 : 15.2;
+    const camPos = new THREE.Vector3(Math.cos(camAng) * camR, camY, Math.sin(camAng) * camR);
+    const target = sunP.clone().multiplyScalar(isPortrait ? 0.72 : 0.46);
+    target.y *= 0.3;
+    this.startCameraFlight(camPos, target, dur);
+  }
+
   private applyMode(mode: SimMode, instant: boolean): void {
     const isComparison = mode === 'comparison';
     const isCosmos = mode === 'cosmos';
@@ -1857,6 +2462,10 @@ export class SolarSystemScene {
     const isTellurion = mode === 'tellurion';
     const hideHeliosCore = isComparison || isCosmos;
 
+    this.controls.maxDistance = isCosmos ? 260 : 160;
+    if (this.constellationsGroup) {
+      this.constellationsGroup.visible = store.get().showConstellations && !hideHeliosCore;
+    }
     this.comparisonGroup.visible = isComparison;
     this.cosmosGroup.visible = isCosmos;
     this.sunMesh.visible = !hideHeliosCore;
@@ -1880,16 +2489,8 @@ export class SolarSystemScene {
 
     const isPortrait = window.innerWidth / window.innerHeight < 0.85;
     if (isCosmos) {
-      const sunP = new THREE.Vector3();
-      this.evalCosmosSunPos(this.cosmosTime, sunP);
-      const target = sunP.clone().multiplyScalar(0.55);
-      this.startCameraFlight(
-        isPortrait
-          ? new THREE.Vector3(target.x + 28, 22, target.z + 44)
-          : new THREE.Vector3(target.x + 22, 16, target.z + 32),
-        target,
-        instant ? 0.01 : 1.15
-      );
+      this.updateCosmosJourney(0);
+      this.applyCosmosCamera(store.get().cosmosView, instant);
     } else if (isComparison) {
       this.startCameraFlight(
         isPortrait ? new THREE.Vector3(14, 9, 54) : new THREE.Vector3(14, 5.5, 36),
@@ -1992,16 +2593,10 @@ export class SolarSystemScene {
       return;
     }
     if (state.mode === 'cosmos') {
-      const sunP = new THREE.Vector3();
-      this.evalCosmosSunPos(this.cosmosTime, sunP);
       if (preset === 'top') {
-        this.startCameraFlight(new THREE.Vector3(0, 82, 8), new THREE.Vector3(0, 0, 0), 1.05);
+        this.startCameraFlight(new THREE.Vector3(0, 88, 6), new THREE.Vector3(0, 0, 0), 1.05);
       } else {
-        this.startCameraFlight(
-          sunP.clone().add(new THREE.Vector3(14, 11, 18)),
-          sunP.clone().multiplyScalar(0.75),
-          1.05
-        );
+        this.applyCosmosCamera(state.cosmosView, false);
       }
       return;
     }
@@ -2182,13 +2777,20 @@ export class SolarSystemScene {
     const hHalf = window.innerHeight / 2;
 
     this.labels.forEach((entry) => {
-      if (!state.showLabels || !entry.visibleIn.includes(state.mode)) {
+      if (
+        !state.showLabels ||
+        !entry.visibleIn.includes(state.mode) ||
+        (state.mode === 'cosmos' &&
+          entry.cosmosViews &&
+          !entry.cosmosViews.includes(state.cosmosView))
+      ) {
         entry.element.style.display = 'none';
         return;
       }
 
       entry.target.getWorldPosition(this.tempVec);
-      this.tempVec.y += entry.yOffset * (state.mode === 'comparison' ? 1 : state.planetScale);
+      const scaleMult = state.mode === 'comparison' || state.mode === 'cosmos' ? 1 : state.planetScale;
+      this.tempVec.y += entry.yOffset * scaleMult;
       this.tempVec.project(this.camera);
 
       if (this.tempVec.z > 1) {
